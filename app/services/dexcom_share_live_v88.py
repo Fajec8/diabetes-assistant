@@ -135,7 +135,7 @@ def _uncached_snapshot(now: datetime) -> dict:
         return {'source': 'dexcom_share_unofficial', 'available': False,
                 'reason': 'Dexcom Share nevrátil platná měření.', 'latest': None,
                 'age_minutes': None, 'fresh': False, 'readings': [],
-                'history': {'15': None, '30': None, '60': None}}
+                'history': {'15': None, '30': None, '45': None, '60': None}}
     latest = unique[0]
     latest_time = datetime.fromisoformat(latest['system_time'])
     age_minutes = round((now - latest_time).total_seconds() / 60, 1)
@@ -148,6 +148,7 @@ def _uncached_snapshot(now: datetime) -> dict:
         'history': {
             '15': _nearest(unique, latest_unix, 15),
             '30': _nearest(unique, latest_unix, 30),
+            '45': _nearest(unique, latest_unix, 45),
             '60': _nearest(unique, latest_unix, 60),
         },
     }

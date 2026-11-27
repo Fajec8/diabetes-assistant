@@ -1,7 +1,7 @@
 """Research-only retrospective Dexcom Share outcome lookup.
 
 Does not write glucose data, infer missing values, or calculate insulin.
-Returns only 5 timestamp-checked values rather than a full 24h record.
+Returns timestamp-checked readings in 15-minute steps, without interpolation.
 """
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.services import dexcom_share_live_v88 as live
 
-HORIZONS = (30, 60, 90, 120, 180)
+HORIZONS = tuple(range(15, 181, 15))
 TOLERANCE_SECONDS = 6 * 60
 MAX_DECISION_AGE_MINUTES = 23 * 60
 
@@ -56,7 +56,7 @@ def _nearest(records: list[dict], target: datetime, now: datetime) -> dict | Non
 
 
 def get_outcome_snapshot(decision_at: str) -> dict:
-    """Look up +30/+60/+90/+120/+180 min, never changing the saved session."""
+    """Look up +15..+180 min in 15-minute steps without saving the session."""
     now = datetime.now(timezone.utc)
     decision = _parse_decision_at(decision_at, now)
     age_minutes = (now - decision).total_seconds() / 60

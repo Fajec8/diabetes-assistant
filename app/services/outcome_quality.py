@@ -184,6 +184,18 @@ def evaluate_outcome_quality(
         ):
             high_detected = True
 
+    # Doplňkové 15minutové hodnoty nemění původní vážené skóre,
+    # ale musí se zohlednit v označení nízkých/vysokých glykémií.
+    for minutes in (15, 45, 75, 105, 135, 150, 165):
+        value = outcome.get(f"glucose_{minutes}m")
+        if value is None:
+            continue
+        value = float(value)
+        if value < TARGET_RANGE_MIN:
+            low_detected = True
+        if value > TARGET_RANGE_MAX:
+            high_detected = True
+
     confidence = round(
         (
             used_weight
@@ -235,10 +247,10 @@ def evaluate_outcome_quality(
                 None,
 
             "low_detected":
-                False,
+                low_detected,
 
             "high_detected":
-                False,
+                high_detected,
 
             "horizon_scores":
                 horizon_scores,

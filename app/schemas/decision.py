@@ -35,6 +35,7 @@ class DecisionGlucoseInput(BaseModel):
 
     delta_15m: float | None = None
     delta_30m: float | None = None
+    delta_45m: float | None = None
     delta_60m: float | None = None
 
     trend: str | None = None
@@ -486,7 +487,19 @@ class DecisionOutcomeCreate(BaseModel):
         le=40,
     )
 
+    glucose_15m: float | None = Field(
+        default=None,
+        gt=0,
+        le=40,
+    )
+
     glucose_30m: float | None = Field(
+        default=None,
+        gt=0,
+        le=40,
+    )
+
+    glucose_45m: float | None = Field(
         default=None,
         gt=0,
         le=40,
@@ -498,13 +511,43 @@ class DecisionOutcomeCreate(BaseModel):
         le=40,
     )
 
+    glucose_75m: float | None = Field(
+        default=None,
+        gt=0,
+        le=40,
+    )
+
     glucose_90m: float | None = Field(
         default=None,
         gt=0,
         le=40,
     )
 
+    glucose_105m: float | None = Field(
+        default=None,
+        gt=0,
+        le=40,
+    )
+
     glucose_120m: float | None = Field(
+        default=None,
+        gt=0,
+        le=40,
+    )
+
+    glucose_135m: float | None = Field(
+        default=None,
+        gt=0,
+        le=40,
+    )
+
+    glucose_150m: float | None = Field(
+        default=None,
+        gt=0,
+        le=40,
+    )
+
+    glucose_165m: float | None = Field(
         default=None,
         gt=0,
         le=40,
@@ -546,11 +589,8 @@ class DecisionOutcomeCreate(BaseModel):
         self,
     ):
         future_values = [
-            self.glucose_30m,
-            self.glucose_60m,
-            self.glucose_90m,
-            self.glucose_120m,
-            self.glucose_180m,
+            getattr(self, f"glucose_{minutes}m")
+            for minutes in range(15, 181, 15)
         ]
 
         if not any(
@@ -633,10 +673,17 @@ class DecisionOutcomeResponse(BaseModel):
 
     baseline_glucose: float | None
 
+    glucose_15m: float | None = None
     glucose_30m: float | None
+    glucose_45m: float | None = None
     glucose_60m: float | None
+    glucose_75m: float | None = None
     glucose_90m: float | None
+    glucose_105m: float | None = None
     glucose_120m: float | None
+    glucose_135m: float | None = None
+    glucose_150m: float | None = None
+    glucose_165m: float | None = None
     glucose_180m: float | None
 
     quality_score: float | None

@@ -111,17 +111,38 @@ def _serialize_outcome(
         "baseline_glucose":
             outcome.baseline_glucose,
 
+        "glucose_15m":
+            (outcome.outcome_snapshot or {}).get("glucose_15m"),
+
         "glucose_30m":
             outcome.glucose_30m,
+
+        "glucose_45m":
+            (outcome.outcome_snapshot or {}).get("glucose_45m"),
 
         "glucose_60m":
             outcome.glucose_60m,
 
+        "glucose_75m":
+            (outcome.outcome_snapshot or {}).get("glucose_75m"),
+
         "glucose_90m":
             outcome.glucose_90m,
 
+        "glucose_105m":
+            (outcome.outcome_snapshot or {}).get("glucose_105m"),
+
         "glucose_120m":
             outcome.glucose_120m,
+
+        "glucose_135m":
+            (outcome.outcome_snapshot or {}).get("glucose_135m"),
+
+        "glucose_150m":
+            (outcome.outcome_snapshot or {}).get("glucose_150m"),
+
+        "glucose_165m":
+            (outcome.outcome_snapshot or {}).get("glucose_165m"),
 
         "glucose_180m":
             outcome.glucose_180m,
@@ -601,23 +622,11 @@ def create_decision_outcome(
         )
 
     raw_outcome = {
-        "baseline_glucose":
-            payload.baseline_glucose,
-
-        "glucose_30m":
-            payload.glucose_30m,
-
-        "glucose_60m":
-            payload.glucose_60m,
-
-        "glucose_90m":
-            payload.glucose_90m,
-
-        "glucose_120m":
-            payload.glucose_120m,
-
-        "glucose_180m":
-            payload.glucose_180m,
+        "baseline_glucose": payload.baseline_glucose,
+        **{
+            f"glucose_{minutes}m": getattr(payload, f"glucose_{minutes}m")
+            for minutes in range(15, 181, 15)
+        },
     }
 
     quality = (
@@ -637,7 +646,7 @@ def create_decision_outcome(
 
     outcome_snapshot = {
         "schema_version":
-            "1.0",
+            "1.1",
 
         **raw_outcome,
 

@@ -282,7 +282,7 @@
         <h2>📡 Dexcom LIVE → Shadow</h2>
         <p class="dexcom-live-v89-note">
             Načte čerstvé hodnoty z Dexcom Share do <strong>náhledu</strong>.
-            Až po tvém potvrzení vyplní čas situace, glykémii, trend a historii 15/30/60 minut.
+            Až po tvém potvrzení vyplní čas situace, glykémii, trend a historii 15/30/45/60 minut.
             Nic samo neukládá ani neurčuje dávku inzulínu.
         </p>
         <p class="dexcom-live-v89-note">
@@ -296,9 +296,9 @@
         <div id="dexcomLiveV89Preview" class="dexcom-live-v89-preview hidden">
             <p><strong id="dexcomLiveV89Value">—</strong> mmol/l · <span id="dexcomLiveV89Trend">—</span></p>
             <p>Čas měření: <strong id="dexcomLiveV89Time">—</strong> · stáří: <strong id="dexcomLiveV89Age">—</strong></p>
-            <p>−15 min: <strong id="dexcomLiveV89M15">—</strong> · −30 min: <strong id="dexcomLiveV89M30">—</strong> · −60 min: <strong id="dexcomLiveV89M60">—</strong></p>
+            <p>−15 min: <strong id="dexcomLiveV89M15">—</strong> · −30 min: <strong id="dexcomLiveV89M30">—</strong> · −45 min: <strong id="dexcomLiveV89M45">—</strong> · −60 min: <strong id="dexcomLiveV89M60">—</strong></p>
             <p class="dexcom-live-v89-note">
-                Potvrzení <strong>nahradí čas a všechny čtyři hodnoty glykémie</strong> ve formuláři.
+                Potvrzení <strong>nahradí čas a všech pět hodnot glykémie</strong> ve formuláři.
                 Chybějící historii vymaže, aby se nepromíchala měření z různých časů.
                 Zkontroluj vše s aplikací Dexcom; pouze výzkumné zaznamenávání.
             </p>
@@ -344,6 +344,10 @@
                 <input id="glucose30" type="number" inputmode="decimal" step="0.1" min="0.1" max="40" placeholder="např. 9.8">
             </div>
 
+            <div>
+                <label for="glucose45">Glykémie před 45 min</label>
+                <input id="glucose45" type="number" inputmode="decimal" step="0.1" min="0.1" max="40">
+            </div>
             <div>
                 <label for="glucose60">Glykémie před 60 min</label>
                 <input id="glucose60" type="number" inputmode="decimal" step="0.1" min="0.1" max="40" placeholder="např. 9.3">
@@ -484,10 +488,11 @@
     <div id="outcomeCard" class="card hidden">
         <h2>3. Jak situace dopadla?</h2>
         <p class="muted">Doplň glykémii po rozhodnutí. Nemusíš mít všechny hodnoty.</p>
+        <p class="mini">Mezihodnoty po 15 minutách se ukládají. Původní skóre průběhu používá pro srovnatelnost intervaly +30, +60, +90, +120 a +180 minut; kontrola nízkých a vysokých hodnot zahrnuje i mezihodnoty.</p>
         <!-- DEXCOM_OUTCOME_V90: retrospective research-only prefill -->
         <div id="dexcomOutcomeV90" class="dexcom-outcome-v90">
             <h3>📡 Výsledek z Dexcomu</h3>
-            <p class="mini">Načti skutečná měření přibližně 30, 60, 90, 120 a 180 minut <strong>po začátku této uložené situace</strong>. Neproběhlé nebo chybějící hodnoty necháme nedotčené. Předvyplnění neukládá výsledek a není léčebným doporučením.</p>
+            <p class="mini">Načti skutečná měření každých 15 minut až do 180 minut <strong>po začátku této uložené situace</strong>. Neproběhlé nebo chybějící hodnoty necháme nedotčené. Předvyplnění neukládá výsledek a není léčebným doporučením.</p>
             <button id="dexcomOutcomeV90Fetch" type="button" class="secondary">📡 Načíst hodnoty výsledku z Dexcomu</button>
             <p id="dexcomOutcomeV90Status" class="dexcom-outcome-v90-status" role="status" aria-live="polite"></p>
             <div id="dexcomOutcomeV90Preview" class="dexcom-outcome-v90-preview hidden">
@@ -512,20 +517,48 @@
                 <input id="baseline" type="number" inputmode="decimal" step="0.1">
             </div>
             <div>
+                <label for="g15">Glykémie po 15 min</label>
+                <input id="g15" type="number" inputmode="decimal" step="0.1" min="0.1" max="40">
+            </div>
+            <div>
                 <label for="g30">Glykémie po 30 min</label>
                 <input id="g30" type="number" inputmode="decimal" step="0.1">
+            </div>
+            <div>
+                <label for="g45">Glykémie po 45 min</label>
+                <input id="g45" type="number" inputmode="decimal" step="0.1" min="0.1" max="40">
             </div>
             <div>
                 <label for="g60">Glykémie po 60 min</label>
                 <input id="g60" type="number" inputmode="decimal" step="0.1">
             </div>
             <div>
+                <label for="g75">Glykémie po 75 min</label>
+                <input id="g75" type="number" inputmode="decimal" step="0.1" min="0.1" max="40">
+            </div>
+            <div>
                 <label for="g90">Glykémie po 90 min</label>
                 <input id="g90" type="number" inputmode="decimal" step="0.1">
             </div>
             <div>
+                <label for="g105">Glykémie po 105 min</label>
+                <input id="g105" type="number" inputmode="decimal" step="0.1" min="0.1" max="40">
+            </div>
+            <div>
                 <label for="g120">Glykémie po 2 hodinách</label>
                 <input id="g120" type="number" inputmode="decimal" step="0.1">
+            </div>
+            <div>
+                <label for="g135">Glykémie po 135 min</label>
+                <input id="g135" type="number" inputmode="decimal" step="0.1" min="0.1" max="40">
+            </div>
+            <div>
+                <label for="g150">Glykémie po 150 min</label>
+                <input id="g150" type="number" inputmode="decimal" step="0.1" min="0.1" max="40">
+            </div>
+            <div>
+                <label for="g165">Glykémie po 165 min</label>
+                <input id="g165" type="number" inputmode="decimal" step="0.1" min="0.1" max="40">
             </div>
             <div>
                 <label for="g180">Glykémie po 3 hodinách</label>
@@ -852,10 +885,12 @@ function resetSections() {
     ["situationCard", "planCard", "outcomeCard", "resultCard"].forEach(
         id => byId(id).classList.add("hidden")
     );
+    byId("dexcomLiveV89Card").classList.add("hidden");
 }
 
 function showNoSession() {
     resetSections();
+    byId("dexcomLiveV89Card").classList.remove("hidden");
 
     byId(
         "situationCard"
@@ -1458,16 +1493,7 @@ function resetOverlapOutcomeGuard() {
 
     warning.textContent = "";
 
-    for (
-        const id
-        of [
-            "g30",
-            "g60",
-            "g90",
-            "g120",
-            "g180"
-        ]
-    ) {
+    for (const id of DEXCOM_OUTCOME_V90_HORIZONS.map(minutes => "g" + minutes)) {
         byId(
             id
         ).disabled = false;
@@ -1575,28 +1601,7 @@ function applyOverlapOutcomeGuard(
         return;
     }
 
-    const horizons = [
-        {
-            id: "g30",
-            minutes: 30
-        },
-        {
-            id: "g60",
-            minutes: 60
-        },
-        {
-            id: "g90",
-            minutes: 90
-        },
-        {
-            id: "g120",
-            minutes: 120
-        },
-        {
-            id: "g180",
-            minutes: 180
-        }
-    ];
+    const horizons = DEXCOM_OUTCOME_V90_HORIZONS.map(minutes => ({ id: "g" + minutes, minutes }));
 
     const blocked = (
         horizons.filter(
@@ -1833,6 +1838,7 @@ async function createSession() {
 
         const glucose15 = numberOrNull(byId("glucose15").value);
         const glucose30 = numberOrNull(byId("glucose30").value);
+        const glucose45 = numberOrNull(byId("glucose45").value);
         const glucose60 = numberOrNull(byId("glucose60").value);
 
         let plannedMeal = null;
@@ -1889,6 +1895,7 @@ async function createSession() {
                 current: glucose,
                 delta_15m: calculateDelta(glucose, glucose15),
                 delta_30m: calculateDelta(glucose, glucose30),
+                delta_45m: calculateDelta(glucose, glucose45),
                 delta_60m: calculateDelta(glucose, glucose60),
                 trend: byId("trend").value || null
             },
@@ -2005,13 +2012,12 @@ async function saveOutcome() {
         const baseline = numberOrNull(byId("baseline").value);
         if (baseline === null) throw new Error("Vyplň výchozí glykémii.");
 
-        const values = {
-            glucose_30m: outcomeValue("g30"),
-            glucose_60m: outcomeValue("g60"),
-            glucose_90m: outcomeValue("g90"),
-            glucose_120m: outcomeValue("g120"),
-            glucose_180m: outcomeValue("g180")
-        };
+        const values = Object.fromEntries(
+            DEXCOM_OUTCOME_V90_HORIZONS.map(minutes => [
+                "glucose_" + minutes + "m",
+                outcomeValue("g" + minutes)
+            ])
+        );
 
         if (Object.values(values).every(value => value === null)) {
             throw new Error("Vyplň alespoň jednu následnou glykémii.");
@@ -2047,11 +2053,11 @@ function clearForms() {
     byId("decisionAt").value = localDateTimeValue();
 
     [
-        "glucose", "glucose15", "glucose30", "glucose60",
+        "glucose", "glucose15", "glucose30", "glucose45", "glucose60",
         "mealCarbs", "mealDescription", "tresibaUnits", "tresibaAt",
         "activityType", "activityStart", "activityEnd", "situationNote",
         "totalUnits", "prebolus", "firstDose", "secondDose", "secondDelay",
-        "baseline", "g30", "g60", "g90", "g120", "g180", "outcomeNote"
+        "baseline", "g15", "g30", "g45", "g60", "g75", "g90", "g105", "g120", "g135", "g150", "g165", "g180", "outcomeNote"
     ].forEach(id => byId(id).value = "");
 
     byId("trend").value = "";
@@ -2341,7 +2347,7 @@ byId("mealCarbs").addEventListener("input", resetMealAiItems);
 byId("mealDescription").addEventListener("input", resetMealAiItems);
 
 // DEXCOM_OUTCOME_V90: no automatic updates, no insulin logic, no session writes.
-const DEXCOM_OUTCOME_V90_HORIZONS = [30, 60, 90, 120, 180];
+const DEXCOM_OUTCOME_V90_HORIZONS = Array.from({length: 12}, (_, i) => (i + 1) * 15);
 const DEXCOM_OUTCOME_V90_PREVIEW_MS = 10 * 60 * 1000;
 let dexcomOutcomeV90Pending = null;
 let dexcomOutcomeV90Loading = false;
@@ -2419,7 +2425,7 @@ function dexcomOutcomeV90ShowPreview(candidate) {
     byId("dexcomOutcomeV90Apply").disabled = matched === 0;
     byId("dexcomOutcomeV90Preview").classList.remove("hidden");
     byId("dexcomOutcomeV90Status").textContent = matched
-        ? "Načteno " + matched + " z 5 hodnot. Zkontroluj časy, pak potvrď převzetí."
+        ? "Načteno " + matched + " z " + DEXCOM_OUTCOME_V90_HORIZONS.length + " hodnot. Zkontroluj časy, pak potvrď převzetí."
         : "Nenalezena žádná použitelná hodnota. Nic nebude přepsáno.";
 }
 
@@ -2576,6 +2582,7 @@ function dexcomLiveV89Prepare(snapshot, nowMs = Date.now()) {
         trendLabel: String(trend.label || "—"),
         history15: readHistory(15),
         history30: readHistory(30),
+        history45: readHistory(45),
         history60: readHistory(60)
     };
 }
@@ -2613,7 +2620,7 @@ async function dexcomLiveV89Fetch() {
         byId("dexcomLiveV89Trend").textContent = candidate.trendLabel;
         byId("dexcomLiveV89Time").textContent = new Date(candidate.measuredMs).toLocaleString("cs-CZ");
         byId("dexcomLiveV89Age").textContent = ((Date.now() - candidate.measuredMs) / 60000).toFixed(1).replace(".", ",") + " min";
-        for (const [field, id] of [["history15", "dexcomLiveV89M15"], ["history30", "dexcomLiveV89M30"], ["history60", "dexcomLiveV89M60"]]) {
+        for (const [field, id] of [["history15", "dexcomLiveV89M15"], ["history30", "dexcomLiveV89M30"], ["history45", "dexcomLiveV89M45"], ["history60", "dexcomLiveV89M60"]]) {
             const value = candidate[field];
             byId(id).textContent = value === null ? "nedostupné" : String(value).replace(".", ",");
         }
@@ -2646,6 +2653,7 @@ function dexcomLiveV89Apply() {
     byId("glucose").value = String(candidate.value);
     byId("glucose15").value = candidate.history15 === null ? "" : String(candidate.history15);
     byId("glucose30").value = candidate.history30 === null ? "" : String(candidate.history30);
+    byId("glucose45").value = candidate.history45 === null ? "" : String(candidate.history45);
     byId("glucose60").value = candidate.history60 === null ? "" : String(candidate.history60);
     byId("trend").value = candidate.trend;
     dexcomLiveV89ClearPreview("Hodnoty byly předvyplněny do Shadow formuláře. Zkontroluj je a situaci případně sám ulož.");
