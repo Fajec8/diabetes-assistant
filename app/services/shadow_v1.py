@@ -13,6 +13,9 @@ from app.services.meal_shadow_engine_v25 import (
 from app.services.predose_shadow_engine import (
     estimate_unlinked_shadow_action,
 )
+from app.services.shadow_food_research_integration import (
+    attach_food_pattern_research,
+)
 
 
 NO_MEAL_MODEL_VERSION = "SHADOW_V1_1"
@@ -281,6 +284,15 @@ def create_system_shadow_plan(
                 input_snapshot=
                     session.input_snapshot,
             )
+        )
+
+        # Only attach descriptive research metadata. The
+        # estimator's status, strategy, units and timing
+        # remain completely unchanged.
+        result = attach_food_pattern_research(
+            result=result,
+            user_id=session.user_id,
+            input_snapshot=session.input_snapshot,
         )
 
     else:

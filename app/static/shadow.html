@@ -1093,8 +1093,98 @@ function displayResult(session) {
             <div class="result-row"><span>Zachycena hypoglykémie</span><span class="result-value">${outcome?.low_detected ? "ANO" : "NE"}</span></div>
             <div class="result-row"><span>Zachycena hyperglykémie</span><span class="result-value">${outcome?.high_detected ? "ANO" : "NE"}</span></div>
         </div>
+        <div id="foodResearchResult" class="result-box">
+            <h3>Historický vzorec typu jídla (výzkumné)</h3>
+            <p class="mini" id="foodResearchStatus">Načítám soukromé souhrnné údaje…</p>
+            <div id="foodResearchDetails"></div>
+        </div>
         <p class="mini">Výsledek pouze retrospektivně porovnává zaznamenané plány. Neříká, že by Shadow alternativa byla klinicky správná nebo bezpečná.</p>
     `;
+    loadFoodResearchResult(session);
+}
+
+async function loadFoodResearchResult(session) {
+    const target = byId("foodResearchResult");
+    const status = byId("foodResearchStatus");
+    const details = byId("foodResearchDetails");
+    const viewedId = session?.id;
+
+    if (!target || !viewedId) return;
+
+    try {
+        const response = await fetch(
+            "/meal-ai/api/shadow-food/" + encodeURIComponent(viewedId),
+            { credentials: "same-origin", cache: "no-store" }
+        );
+
+        if (localStorage.getItem(storageKey) !== viewedId ||
+            !document.getElementById("foodResearchResult") ||
+            byId("foodResearchResult") !== target) return;
+
+        if (response.status === 404) {
+            target.classList.add("hidden");
+            return;
+        }
+        if (response.status === 401) {
+            status.textContent = "Pro zobrazení je potřeba soukromé přihlášení do Meal AI na stejné doméně.";
+            return;
+        }
+        if (!response.ok) {
+            status.textContent = "Historická analýza teď není dostupná (HTTP " + response.status + ").";
+            return;
+        }
+
+        const data = await response.json();
+
+        if (localStorage.getItem(storageKey) !== viewedId ||
+            byId("foodResearchResult") !== target) return;
+
+        if (data?.data_status !== "HISTORY_AVAILABLE" || !data.observed) {
+            status.textContent = "Historický souhrn zatím není k dispozici.";
+            return;
+        }
+
+        const observed = data.observed;
+        const names = {
+            "SPLIT_CANDIDATES_RECUR_IN_HISTORY": "Častěji se vyskytoval kandidát na rozdělenou dávku",
+            "EARLY_SECOND_DOSE_RECURS_IN_HISTORY": "Častěji byly zaznamenané dvě časné dávky",
+            "SINGLE_RECORDED_DOSE_MORE_COMMON": "Častěji byla zaznamenaná jedna dávka",
+            "MIXED_OR_UNCERTAIN_HISTORY": "Záznamy jsou smíšené nebo nejednoznačné",
+            "INSUFFICIENT_OR_UNRECOGNIZED": "Pro tento typ jídla není dost spolehlivých záznamů"
+        };
+        status.textContent =
+            (data.food_group || "Neznámý typ") + " — " +
+            (names[observed.observed_pattern] || "Výsledky nejsou jednoznačné");
+
+        const rows = [
+            ["Jedna zaznamenaná dávka", observed.single_recorded_dose_cases],
+            ["Kandidát na split", observed.candidate_split_cases],
+            ["Menší druhá dávka (nejistá)", observed.small_second_dose_ambiguous_cases],
+            ["Pozdější korekce (mimo splity)", observed.late_correction_candidate_cases_not_counted_as_split],
+        ];
+        details.replaceChildren();
+        for (const [label, value] of rows) {
+            const row = document.createElement("div");
+            row.className = "result-row";
+            const left = document.createElement("span");
+            const right = document.createElement("span");
+            right.className = "result-value";
+            left.textContent = label;
+            right.textContent = (typeof value === "number") ? String(value) : "—";
+            row.append(left, right);
+            details.appendChild(row);
+        }
+        const disclaimer = document.createElement("p");
+        disclaimer.className = "mini";
+        disclaimer.textContent =
+            "Pouze historie způsobu podání. Nejde o doporučení splitu, načasování ani jednotek inzulínu.";
+        details.appendChild(disclaimer);
+
+    } catch (error) {
+        if (document.getElementById("foodResearchStatus") === status) {
+            status.textContent = "Souhrn se nepodařilo načíst.";
+        }
+    }
 }
 
 function renderSession(session) {
