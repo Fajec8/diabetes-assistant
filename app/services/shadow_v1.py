@@ -22,6 +22,12 @@ from app.services.shadow_adaptive_learning_v1 import (
 from app.services.shadow_adaptive_archive_v2 import (
     attach_archive_outcome_research,
 )
+from app.services.shadow_outcome_learning_v4 import (
+    attach_learned_outcome_research,
+)
+from app.services.shadow_feedback_learning_v5 import (
+    attach_feedback_learning_v5,
+)
 
 
 NO_MEAL_MODEL_VERSION = "SHADOW_V1_1"
@@ -328,6 +334,24 @@ def create_system_shadow_plan(
     # Private aggregate of the older Dexcom archive, when explicitly enabled.
     # This is descriptive evidence only; result status/units/strategy stay intact.
     result = attach_archive_outcome_research(
+        result=result,
+        user_id=session.user_id,
+        decision_at=session.decision_at,
+        input_snapshot=session.input_snapshot,
+    )
+
+    # V4 supervised outcome feedback research – unchanged estimator plan.
+    result = attach_learned_outcome_research(
+        result=result,
+        user_id=session.user_id,
+        decision_at=session.decision_at,
+        input_snapshot=session.input_snapshot,
+    )
+
+    # V5: deterministic replay of explicit feedback from earlier sessions.
+    # Research metadata only: it never changes the estimator output.
+    result = attach_feedback_learning_v5(
+        db=db,
         result=result,
         user_id=session.user_id,
         decision_at=session.decision_at,

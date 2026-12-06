@@ -85,6 +85,12 @@ def _serialize_action_plan(
         "average_evidence":
             plan.average_evidence,
 
+        # Visible only after SYSTEM_SHADOW is revealed.
+        "feedback_learning_v5": (
+            (plan.evidence_snapshot or {}).get("feedback_learning_v5_research")
+            if plan.source == "SYSTEM_SHADOW" else None
+        ),
+
         "abstain_reason":
             plan.abstain_reason,
 
@@ -107,6 +113,9 @@ def _serialize_outcome(
             str(
                 outcome.id
             ),
+
+        "insulin_feedback":
+            (outcome.outcome_snapshot or {}).get("user_insulin_feedback"),
 
         "baseline_glucose":
             outcome.baseline_glucose,
@@ -652,6 +661,10 @@ def create_decision_outcome(
 
         "note":
             payload.note,
+
+        # Reuse existing JSON field; no database migration.
+        "user_insulin_feedback":
+            payload.insulin_feedback,
     }
 
     outcome = DecisionOutcome(

@@ -569,6 +569,16 @@
             <label for="outcomeNote">Poznámka k výsledku</label>
             <textarea id="outcomeNote" placeholder="Např. další jídlo, další inzulín, nečekaná aktivita..."></textarea>
         </div>
+        <div style="margin-top:14px;">
+            <label for="outcomeFeedback">Tvoje hodnocení dávky pro učení Shadowu (volitelné)</label>
+            <select id="outcomeFeedback">
+                <option value="">Zatím nehodnotím</option>
+                <option value="MALO">MÁLO – podle mě nestačila</option>
+                <option value="AKORAT">AKORÁT – podle mě odpovídala</option>
+                <option value="MOC">MOC – podle mě byla nadměrná</option>
+            </select>
+            <p class="mini">Model se učí z tvého vlastního hodnocení. Výběr se nezaměňuje za objektivně ověřené dávkování.</p>
+        </div>
         <button id="saveOutcomeButton" class="primary" type="button">Dokončit situaci a odhalit Shadow</button>
     </div>
 
@@ -1052,6 +1062,30 @@ function displayResult(session) {
     const user = session.comparison?.user;
     const system = session.comparison?.system;
     const outcome = session.comparison?.outcome;
+    const labelText = {
+        MALO: "MÁLO",
+        AKORAT: "AKORÁT",
+        MOC: "MOC"
+    }[session.outcome?.insulin_feedback] || "Bez hodnocení";
+    const v5 = session.system_shadow?.feedback_learning_v5;
+    let v5Text = "Výzkumná vrstva V5 zatím není aktivní.";
+    if (v5) {
+        if (v5.status === "RESEARCH_PREDICTION_AVAILABLE") {
+            const p = v5.predicted_user_feedback || {};
+            const pct = name => (100 * (Number(p[name]) || 0)).toFixed(1) + " %";
+            v5Text = "Odhad tvého hodnocení pro původní plán: "
+                + "MÁLO " + pct("MALO") + ", AKORÁT " + pct("AKORAT")
+                + ", MOC " + pct("MOC") + ". "
+                + "Nových hodnocení použitých při učení: "
+                + Number(v5.new_feedback_cases || 0) + ". "
+                + "Vyhodnocení učení: " + (v5.learning_evaluation || "—") + ". "
+                + "Nejde o návrh dávky.";
+        } else {
+            v5Text = "Stav: " + String(v5.status || "není k dispozici")
+                + ". Nová použitelná hodnocení: "
+                + Number(v5.replayed_cases || v5.new_feedback_cases || 0) + ".";
+        }
+    }
 
     let systemValue = "—";
     if (system?.status === "PLAN") systemValue = system.total_novorapid_units + " U";
@@ -1087,11 +1121,16 @@ function displayResult(session) {
         </div>
         <h3>Jak dopadla skutečná situace</h3>
         <div class="result-box">
+            <div class="result-row"><span>Moje hodnocení dávky</span><span class="result-value">${labelText}</span></div>
             <div class="result-row"><span>Hodnocení průběhu</span><span class="result-value">${outcome?.quality_score ?? "—"}</span></div>
             <div class="result-row"><span>Kategorie</span><span class="result-value">${outcome?.quality_status || "—"}</span></div>
             <div class="result-row"><span>Úplnost výsledných dat</span><span class="result-value">${outcome?.confidence ?? "—"}%</span></div>
             <div class="result-row"><span>Zachycena hypoglykémie</span><span class="result-value">${outcome?.low_detected ? "ANO" : "NE"}</span></div>
             <div class="result-row"><span>Zachycena hyperglykémie</span><span class="result-value">${outcome?.high_detected ? "ANO" : "NE"}</span></div>
+        </div>
+        <div class="result-box">
+            <h3>Shadow Feedback Learning V5 (výzkumné)</h3>
+            <p class="mini" id="feedbackLearningV5"></p>
         </div>
         <div id="foodResearchResult" class="result-box">
             <h3>Historický vzorec typu jídla (výzkumné)</h3>
@@ -1105,6 +1144,7 @@ function displayResult(session) {
         </div>
         <p class="mini">Výsledek pouze retrospektivně porovnává zaznamenané plány. Neříká, že by Shadow alternativa byla klinicky správná nebo bezpečná.</p>
     `;
+    byId("feedbackLearningV5").textContent = v5Text;
     loadFoodResearchResult(session);
     loadAdaptiveResearchResult(session);
 }
@@ -2250,6 +2290,7 @@ async function saveOutcome() {
             baseline_glucose: baseline,
             ...values,
             evaluated_at: new Date().toISOString(),
+            insulin_feedback: byId("outcomeFeedback").value || null,
             note: byId("outcomeNote").value.trim() || null
         };
 
@@ -2280,7 +2321,7 @@ function clearForms() {
         "mealCarbs", "mealDescription", "tresibaUnits", "tresibaAt",
         "activityType", "activityStart", "activityEnd", "situationNote",
         "totalUnits", "prebolus", "firstDose", "secondDose", "secondDelay",
-        "baseline", "g15", "g30", "g45", "g60", "g75", "g90", "g105", "g120", "g135", "g150", "g165", "g180", "outcomeNote"
+        "baseline", "g15", "g30", "g45", "g60", "g75", "g90", "g105", "g120", "g135", "g150", "g165", "g180", "outcomeNote", "outcomeFeedback"
     ].forEach(id => byId(id).value = "");
 
     byId("trend").value = "";

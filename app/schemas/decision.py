@@ -482,6 +482,10 @@ class ActionPlanCreate(BaseModel):
 
 
 class DecisionOutcomeCreate(BaseModel):
+    # Explicit, subjective assessment; optional.
+    insulin_feedback: str | None = Field(
+        default=None, pattern=r"^(MALO|AKORAT|MOC)$",
+    )
     baseline_glucose: float = Field(
         gt=0,
         le=40,
@@ -606,6 +610,7 @@ class DecisionOutcomeCreate(BaseModel):
 
 
 class ActionPlanResponse(BaseModel):
+    feedback_learning_v5: dict | None = None
     model_config = ConfigDict(
         from_attributes=True
     )
@@ -665,6 +670,7 @@ class ActionPlanResponse(BaseModel):
 
 
 class DecisionOutcomeResponse(BaseModel):
+    insulin_feedback: str | None = None
     model_config = ConfigDict(
         from_attributes=True
     )
