@@ -157,3 +157,127 @@ def private_shadow_food_result(session_id: str, request: Request):
             'Referrer-Policy': 'no-referrer',
         },
     )
+
+
+# SHADOW_ADAPTIVE_WEB_V3
+# Aggregate-only research from completed, revealed decisions, protected
+# by the existing private Meal AI beta login and explicit user ownership.
+@router.get('/api/shadow-adaptive/{session_id}', include_in_schema=False)
+def private_shadow_adaptive_result(session_id: str, request: Request):
+    import os
+    import uuid
+
+    from fastapi.responses import JSONResponse
+    from sqlalchemy import select
+    from app.database import SessionLocal
+    from app.models.action_plan import ActionPlan
+    from app.models.decision_session import DecisionSession
+
+    _access(request)
+    try:
+        uid = uuid.UUID(session_id)
+    except ValueError:
+        raise HTTPException(404, 'Situace nebyla nalezena.') from None
+
+    enabled_archive = os.getenv('SHADOW_ADAPTIVE_ARCHIVE_ENABLED', '').strip().lower() in ('1', 'true', 'yes')
+    enabled_live = os.getenv('SHADOW_ADAPTIVE_RESEARCH_ENABLED', '').strip().lower() in ('1', 'true', 'yes')
+    owner_id = os.getenv('SHADOW_ADAPTIVE_RESEARCH_OWNER_USER_ID', '').strip().lower()
+    if not owner_id or not (enabled_archive or enabled_live):
+        raise HTTPException(404, 'Adaptivní výzkum není dostupný.')
+
+    with SessionLocal() as db:
+        session = db.get(DecisionSession, uid)
+        if (
+            session is None
+            or str(session.user_id).lower() != owner_id
+            or session.status != 'COMPLETED'
+        ):
+            raise HTTPException(404, 'Výsledek není dostupný.')
+
+        plan = db.scalar(
+            select(ActionPlan).where(
+                ActionPlan.session_id == uid,
+                ActionPlan.source == 'SYSTEM_SHADOW',
+            )
+        )
+        if plan is None or plan.revealed_at is None:
+            raise HTTPException(404, 'Výsledek není dostupný.')
+
+        evidence = plan.evidence_snapshot
+        evidence = evidence if isinstance(evidence, dict) else {}
+        archive = evidence.get('adaptive_archive_research') if enabled_archive else None
+        learning = evidence.get('adaptive_learning_research') if enabled_live else None
+
+        def nonnegative_count(value):
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                return value
+            return None
+
+        def get_counts(value, names):
+            data = value if isinstance(value, dict) else {}
+            return {key: nonnegative_count(data.get(key)) for key in names}
+
+        archive_output = None
+        if isinstance(archive, dict):
+            patterns = (
+                'ONE_DOSE', 'SPLIT_CANDIDATE',
+                'SMALL_SECOND_DOSE_AMBIGUOUS',
+                'CORRECTION_CANDIDATE_AFTER_MALO',
+            )
+            outcomes = (
+                'cgm_followup', 'low_cgm_observed',
+                'very_low_cgm_observed', 'high_cgm_at_180',
+                'feedback_malo', 'feedback_akorat', 'feedback_moc',
+            )
+            raw_outcomes = archive.get('observed_outcomes_by_pattern')
+            raw_outcomes = raw_outcomes if isinstance(raw_outcomes, dict) else {}
+            archive_output = {
+                'status': str(archive.get('status') or ''),
+                'context': str(archive.get('context') or ''),
+                'food_group': str(archive.get('food_group') or ''),
+                'scope': str(archive.get('scope') or ''),
+                'comparable_cases': nonnegative_count(archive.get('comparable_cases')),
+                'cgm_outcome_coverage': nonnegative_count(archive.get('cgm_outcome_coverage')),
+                'observed_plan_patterns': get_counts(
+                    archive.get('observed_plan_patterns'), patterns
+                ),
+                'observed_outcomes_by_pattern': {
+                    key: get_counts(raw_outcomes.get(key), outcomes)
+                    for key in patterns
+                },
+            }
+
+        learning_output = None
+        if isinstance(learning, dict):
+            learning_output = {
+                'status': str(learning.get('status') or ''),
+                'context': str(learning.get('context') or ''),
+                'comparable_cases': nonnegative_count(learning.get('comparable_cases')),
+                'observed_plan_strategies': get_counts(
+                    learning.get('observed_plan_strategies'),
+                    ('SINGLE', 'SPLIT', 'OTHER_OR_UNKNOWN'),
+                ),
+                'observed_outcomes': get_counts(
+                    learning.get('observed_outcomes'),
+                    ('low_recorded', 'high_recorded',
+                     'neither_flagged_with_followup', 'insufficient_followup'),
+                ),
+            }
+
+        if archive_output is None and learning_output is None:
+            raise HTTPException(404, 'Tato situace nemá adaptivní výzkumný výsledek.')
+
+        response = {
+            'research_only': True,
+            'not_a_dosing_recommendation': True,
+            'adaptive_archive': archive_output,
+            'adaptive_new_sessions': learning_output,
+            'treatment_recommendation': None,
+        }
+
+    return JSONResponse(response, headers={
+        'Cache-Control': 'no-store, private',
+        'Vary': 'Cookie',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+    })

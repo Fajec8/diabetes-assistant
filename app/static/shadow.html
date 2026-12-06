@@ -1098,9 +1098,15 @@ function displayResult(session) {
             <p class="mini" id="foodResearchStatus">Načítám soukromé souhrnné údaje…</p>
             <div id="foodResearchDetails"></div>
         </div>
+        <div id="adaptiveResearchResult" class="result-box">
+            <h3>Adaptivní historie – výsledky podobných situací (výzkumné)</h3>
+            <p class="mini" id="adaptiveResearchStatus">Načítám předchozí výsledky…</p>
+            <div id="adaptiveResearchDetails"></div>
+        </div>
         <p class="mini">Výsledek pouze retrospektivně porovnává zaznamenané plány. Neříká, že by Shadow alternativa byla klinicky správná nebo bezpečná.</p>
     `;
     loadFoodResearchResult(session);
+    loadAdaptiveResearchResult(session);
 }
 
 async function loadFoodResearchResult(session) {
@@ -1183,6 +1189,133 @@ async function loadFoodResearchResult(session) {
     } catch (error) {
         if (document.getElementById("foodResearchStatus") === status) {
             status.textContent = "Souhrn se nepodařilo načíst.";
+        }
+    }
+}
+
+
+async function loadAdaptiveResearchResult(session) {
+    const target = byId("adaptiveResearchResult");
+    const status = byId("adaptiveResearchStatus");
+    const details = byId("adaptiveResearchDetails");
+    const viewedId = session?.id;
+
+    if (!target || !viewedId) return;
+
+    try {
+        const response = await fetch(
+            "/meal-ai/api/shadow-adaptive/" + encodeURIComponent(viewedId),
+            { credentials: "same-origin", cache: "no-store" }
+        );
+        if (localStorage.getItem(storageKey) !== viewedId ||
+            byId("adaptiveResearchResult") !== target) return;
+
+        if (response.status === 404) {
+            target.classList.add("hidden");
+            return;
+        }
+        if (response.status === 401) {
+            status.textContent = "Pro zobrazení je potřeba soukromé přihlášení do Meal AI na stejné doméně.";
+            return;
+        }
+        if (!response.ok) {
+            status.textContent = "Adaptivní výsledky teď nejsou dostupné (HTTP " + response.status + ").";
+            return;
+        }
+
+        const data = await response.json();
+        if (localStorage.getItem(storageKey) !== viewedId ||
+            byId("adaptiveResearchResult") !== target) return;
+
+        details.replaceChildren();
+        const appendix = document.createElement("p");
+        appendix.className = "mini";
+        appendix.textContent =
+            "Pozorované strategie a CGM z minulosti nejsou důkazem správného dávkování. " +
+            "Systém zde neurčuje jednotky inzulínu, korekci ani načasování splitu.";
+
+        function addHeading(label) {
+            const heading = document.createElement("h4");
+            heading.textContent = label;
+            details.appendChild(heading);
+        }
+        function addRow(label, value) {
+            const row = document.createElement("div");
+            row.className = "result-row";
+            const left = document.createElement("span");
+            const right = document.createElement("span");
+            right.className = "result-value";
+            left.textContent = label;
+            right.textContent = (typeof value === "number") ? String(value) : "—";
+            row.append(left, right);
+            details.appendChild(row);
+        }
+        const archive = data?.adaptive_archive;
+        const live = data?.adaptive_new_sessions;
+        let hasEvidence = false;
+
+        if (archive?.status === "ARCHIVE_EVIDENCE_AVAILABLE") {
+            hasEvidence = true;
+            addHeading("Starší archiv Dexcomu – " + (archive.food_group || "jídlo"));
+            addRow("Srovnatelné historické situace", archive.comparable_cases);
+            const patterns = archive.observed_plan_patterns || {};
+            addRow("Jedna zaznamenaná dávka", patterns.ONE_DOSE);
+            addRow("Kandidát na split", patterns.SPLIT_CANDIDATE);
+            addRow("Menší druhá dávka (nejasná)", patterns.SMALL_SECOND_DOSE_AMBIGUOUS);
+            addRow("Pozdější korekce", patterns.CORRECTION_CANDIDATE_AFTER_MALO);
+            addRow("Situace s dostupným CGM výsledkem", archive.cgm_outcome_coverage);
+
+            const outcomes = archive.observed_outcomes_by_pattern || {};
+            const overview = {
+                low: 0,
+                veryLow: 0,
+                elevated: 0
+            };
+            for (const key of ["ONE_DOSE", "SPLIT_CANDIDATE",
+                               "SMALL_SECOND_DOSE_AMBIGUOUS",
+                               "CORRECTION_CANDIDATE_AFTER_MALO"]) {
+                const value = outcomes[key] || {};
+                overview.low += Number(value.low_cgm_observed || 0);
+                overview.veryLow += Number(value.very_low_cgm_observed || 0);
+                overview.elevated += Number(value.high_cgm_at_180 || 0);
+            }
+            addRow("Záznamy s CGM pod 3,9 mmol/l", overview.low);
+            addRow("Záznamy s CGM pod 3,0 mmol/l", overview.veryLow);
+            addRow("CGM nad 10 mmol/l po 180 minutách", overview.elevated);
+        }
+
+        if (live?.status === "COMPARABLE_OUTCOMES_AVAILABLE") {
+            hasEvidence = true;
+            addHeading("Novější dokončené situace z aplikace");
+            addRow("Podobné situace", live.comparable_cases);
+            const plans = live.observed_plan_strategies || {};
+            addRow("Zaznamenaný plán SINGLE", plans.SINGLE);
+            addRow("Zaznamenaný plán SPLIT", plans.SPLIT);
+            addRow("Jiný nebo nejasný plán", plans.OTHER_OR_UNKNOWN);
+            const outcomes = live.observed_outcomes || {};
+            addRow("Záznamy s nízkou CGM", outcomes.low_recorded);
+            addRow("Záznamy s vysokou CGM", outcomes.high_recorded);
+            addRow("Bez příznaku nízké či vysoké CGM", outcomes.neither_flagged_with_followup);
+            addRow("Nedostatečné následné měření", outcomes.insufficient_followup);
+        }
+
+        if (!hasEvidence) {
+            if (archive?.status === "NO_MEAL_ARCHIVE_NOT_APPLICABLE") {
+                status.textContent =
+                    "Bez plánovaného jídla: starší archiv obsahuje pouze jídelní situace. " +
+                    "Nové dokončené situace mohou poskytnout srovnání.";
+            } else {
+                status.textContent =
+                    "Pro tento případ zatím nemáme dost srovnatelných dokončených výsledků.";
+            }
+        } else {
+            status.textContent =
+                "Srovnání minulých výsledků je dostupné. Údaje slouží pouze k retrospektivnímu výzkumu.";
+        }
+        details.appendChild(appendix);
+    } catch (error) {
+        if (byId("adaptiveResearchStatus") === status) {
+            status.textContent = "Adaptivní výsledky se nepodařilo načíst.";
         }
     }
 }

@@ -16,6 +16,12 @@ from app.services.predose_shadow_engine import (
 from app.services.shadow_food_research_integration import (
     attach_food_pattern_research,
 )
+from app.services.shadow_adaptive_learning_v1 import (
+    attach_adaptive_research,
+)
+from app.services.shadow_adaptive_archive_v2 import (
+    attach_archive_outcome_research,
+)
 
 
 NO_MEAL_MODEL_VERSION = "SHADOW_V1_1"
@@ -307,6 +313,26 @@ def create_system_shadow_plan(
                     session.input_snapshot,
             )
         )
+
+    # Historical outcomes from previous completed sessions are attached
+    # only as research evidence. This never changes the chosen action,
+    # insulin units, SINGLE/SPLIT strategy or timing.
+    result = attach_adaptive_research(
+        db=db,
+        result=result,
+        user_id=session.user_id,
+        decision_at=session.decision_at,
+        input_snapshot=session.input_snapshot,
+    )
+
+    # Private aggregate of the older Dexcom archive, when explicitly enabled.
+    # This is descriptive evidence only; result status/units/strategy stay intact.
+    result = attach_archive_outcome_research(
+        result=result,
+        user_id=session.user_id,
+        decision_at=session.decision_at,
+        input_snapshot=session.input_snapshot,
+    )
 
     plan = (
         _create_action_plan_from_result(
