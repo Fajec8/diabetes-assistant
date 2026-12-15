@@ -616,7 +616,7 @@ let activeSessions = [];
 
 // Browser-local form defaults. Never used as a new event timestamp.
 let lastLoadedContextDay = null;
-let autoFilledContext = { tresiba: null, activity: null };
+let autoFilledContext = { tresiba: null };
 
 const byId = id => document.getElementById(id);
 
@@ -629,8 +629,7 @@ function currentUserId() {
 }
 
 const SAME_DAY_FIELDS = {
-    tresiba: ["tresibaUnits", "tresibaAt"],
-    activity: ["activityType", "activityIntensity", "activityStart", "activityEnd"]
+    tresiba: ["tresibaUnits", "tresibaAt"]
 };
 
 function sameDayStorageKey() {
@@ -674,9 +673,9 @@ function updateContextNotice(id, message) {
 }
 
 function showSameDayContextNotices(manuallyEdited = false) {
-    const message = "Předvyplněno z poslední uložené situace dne "
+    const message = "Tresiba předvyplněna z poslední uložené situace dne "
         + situationDay()
-        + ". Zkontroluj původní čas a dávku/aktivitu; údaje lze upravit nebo vymazat.";
+        + ". Zkontroluj její původní čas.";
 
     const warning = manuallyEdited
         ? "Datum situace se změnilo. Ručně upravené údaje zůstaly zachované; zkontroluj jejich čas."
@@ -732,7 +731,7 @@ function prefillSameDayContext(manuallyEdited = false) {
 
 function restoreSameDayContext() {
     lastLoadedContextDay = situationDay();
-    autoFilledContext = { tresiba: null, activity: null };
+    autoFilledContext = { tresiba: null };
     prefillSameDayContext();
     restoreActivityHistory();
 }
@@ -743,7 +742,7 @@ function handleSituationDayChange() {
     if (day === lastLoadedContextDay) return;
 
     let manuallyEdited = false;
-    for (const group of ["tresiba", "activity"]) {
+    for (const group of ["tresiba"]) {
         const previous = autoFilledContext[group];
         if (!previous) continue;
 
@@ -755,7 +754,7 @@ function handleSituationDayChange() {
         }
     }
 
-    autoFilledContext = { tresiba: null, activity: null };
+    autoFilledContext = { tresiba: null };
     lastLoadedContextDay = day;
     prefillSameDayContext(manuallyEdited);
     renderActivityHistory();
@@ -767,17 +766,11 @@ function saveSameDayContext() {
 
     const basalUnits = byId("tresibaUnits").value.trim();
     const basalAt = byId("tresibaAt").value;
-    const activityType = byId("activityType").value.trim();
-    const activityIntensity = byId("activityIntensity").value;
-    const activityStart = byId("activityStart").value;
-    const activityEnd = byId("activityEnd").value;
-
     const saved = {
         day,
         tresiba: basalUnits !== "" && basalAt
             ? { units: basalUnits, at: basalAt }
-            : null,
-        activity: null
+            : null
     };
 
     try {
