@@ -167,6 +167,6 @@ test("rejects newly entered activity in the future", () => {
 
 test("Shadow still saves all activities in its pre-decision snapshot", () => {
     assert.match(html, /const activities = activity48Collect\(\);/);
-    assert.match(html, /recent_novorapid: recentNovoRapid, tresiba, activities,/);
+    assert.match(html, /recent_novorapid: recentNovoRapid,\s*tresiba,\s*activities,/);
     assert.match(html, /activity48RememberSubmitted\(activities\)/);
 });
