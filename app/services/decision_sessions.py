@@ -336,6 +336,8 @@ def build_decision_comparison(
 def create_decision_session(
     db: Session,
     payload: DecisionSessionCreate,
+    *,
+    replaces_session_id: uuid.UUID | None = None,
 ):
     user = db.get(
         User,
@@ -346,6 +348,12 @@ def create_decision_session(
         raise ValueError(
             "User not found"
         )
+
+    # SHADOW_STEP_NAVIGATION_V1: lock the old record before replacing it.
+    # The original snapshot and both plans are retained on the cancelled record.
+    replaced = None
+    if replaces_session_id is not None:
+        replaced = _editable_session(db, replaces_session_id, payload.user_id)
 
     snapshot = {
         "schema_version":
@@ -403,6 +411,13 @@ def create_decision_session(
             payload.note,
     }
 
+    if replaced is not None:
+        snapshot["record_correction"] = {
+            "replaces_session_id": str(replaced.id),
+            "corrected_at": datetime.now(timezone.utc).isoformat(),
+            "retrospective": True,
+        }
+
     session = DecisionSession(
         user_id=
             payload.user_id,
@@ -432,6 +447,9 @@ def create_decision_session(
         session=session,
     )
 
+    if replaced is not None:
+        replaced.status = "CANCELLED"
+    # Single commit: a failed replacement cannot cancel the old record.
     db.commit()
 
     db.refresh(
@@ -439,6 +457,52 @@ def create_decision_session(
     )
 
     return session
+
+
+def _editable_session(db: Session, session_id: uuid.UUID, user_id: uuid.UUID):
+    session = db.get(DecisionSession, session_id, with_for_update=True)
+    if session is None or session.user_id != user_id:
+        raise KeyError("Decision session not found")
+    if session.status not in ("WAITING_USER_PLAN", "WAITING_OUTCOME"):
+        raise RuntimeError("Only an unfinished decision session can be corrected")
+    outcome = db.scalar(select(DecisionOutcome).where(DecisionOutcome.session_id == session_id))
+    shadow = db.scalar(select(ActionPlan).where(
+        ActionPlan.session_id == session_id, ActionPlan.source == "SYSTEM_SHADOW"))
+    if outcome is not None or shadow is None or shadow.revealed_at is not None:
+        raise RuntimeError("Correction is not allowed after outcome or Shadow reveal")
+    return session
+
+
+def revise_user_action_plan(
+    db: Session,
+    session_id: uuid.UUID,
+    user_id: uuid.UUID,
+    payload: ActionPlanCreate,
+):
+    session = _editable_session(db, session_id, user_id)
+    if session.status != "WAITING_OUTCOME":
+        raise RuntimeError("No saved user plan to correct")
+    plan = db.scalar(select(ActionPlan).where(
+        ActionPlan.session_id == session_id, ActionPlan.source == "USER"))
+    if plan is None or plan.status != "PLAN":
+        raise RuntimeError("Saved user plan is missing")
+    values = payload.model_dump()
+    original = {key: getattr(plan, key) for key in values}
+    if original != values:
+        evidence = dict(plan.evidence_snapshot or {})
+        revisions = list(evidence.get("record_corrections", []))
+        revisions.append({
+            "corrected_at": datetime.now(timezone.utc).isoformat(),
+            "previous_record": original,
+            "retrospective": True,
+        })
+        evidence["record_corrections"] = revisions
+        plan.evidence_snapshot = evidence
+        for key, value in values.items():
+            setattr(plan, key, value)
+    # The original hidden SYSTEM_SHADOW is neither changed nor regenerated.
+    db.commit()
+    return plan
 
 
 def create_user_action_plan(
@@ -449,6 +513,7 @@ def create_user_action_plan(
     session = db.get(
         DecisionSession,
         session_id,
+        with_for_update=True,
     )
 
     if session is None:
@@ -562,6 +627,7 @@ def create_decision_outcome(
     session = db.get(
         DecisionSession,
         session_id,
+        with_for_update=True,
     )
 
     if session is None:

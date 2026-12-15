@@ -20,6 +20,7 @@ def cancel_decision_session(
     session = db.get(
         DecisionSession,
         session_id,
+        with_for_update=True,
     )
 
     if session is None:

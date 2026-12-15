@@ -36,6 +36,7 @@ from app.services.decision_sessions import (
     create_decision_session,
     create_user_action_plan,
     get_decision_session,
+    revise_user_action_plan,
 )
 
 
@@ -184,6 +185,50 @@ def create_user_plan(
                     exc
                 ),
         ) from exc
+
+
+@router.put("/{session_id}/user-plan", response_model=DecisionSessionResponse)
+def correct_user_plan(
+    session_id: uuid.UUID,
+    user_id: uuid.UUID,
+    payload: ActionPlanCreate,
+    db: Session = Depends(get_db),
+):
+    try:
+        revise_user_action_plan(db, session_id, user_id, payload)
+        return get_decision_session(db=db, session_id=session_id)
+    except KeyError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=_error_message(exc)) from exc
+    except (RuntimeError, ValueError) as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=_error_message(exc)) from exc
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.post("/{session_id}/replace", response_model=DecisionSessionResponse, status_code=201)
+def replace_session(
+    session_id: uuid.UUID,
+    payload: DecisionSessionCreate,
+    db: Session = Depends(get_db),
+):
+    try:
+        replacement = create_decision_session(db=db, payload=payload, replaces_session_id=session_id)
+        return get_decision_session(db=db, session_id=replacement.id)
+    except KeyError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=_error_message(exc)) from exc
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=_error_message(exc)) from exc
+    except RuntimeError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=_error_message(exc)) from exc
+    except Exception:
+        db.rollback()
+        raise
 
 
 @router.post(

@@ -449,7 +449,9 @@
             <textarea id="situationNote" placeholder="Cokoliv dalšího, co může být důležité"></textarea>
         </div>
 
+        <p id="revisionSituationNotice" class="warning hidden">Opravuješ už zaznamenanou situaci. Uváděj pouze skutečné údaje známé v době rozhodnutí. Po uložení se původní záznam zachová jako zrušený, vznikne opravená situace a znovu potvrdíš vlastní plán. Rozepsané výsledky se při uložení zahodí. Historie aktivit ostatních situací se nemění.</p>
         <button id="createSessionButton" class="primary" type="button">Uložit aktuální situaci</button>
+        <button id="discardSituationRevision" class="secondary hidden" type="button">Vrátit se bez uložení</button>
     </div>
 
     <div id="planCard" class="card hidden">
@@ -486,7 +488,10 @@
                 <input id="secondDelay" type="number" inputmode="numeric" step="1" min="1">
             </div>
         </div>
+        <p id="revisionPlanNotice" class="warning hidden">Opravuješ pouze záznam svého skutečného plánu, nikoli léčbu. Shadow zůstává skrytý. Rozepsané glykémie se zachovají.</p>
         <button id="savePlanButton" class="primary" type="button">Uložit můj plán</button>
+        <button id="planBackToSituation" class="secondary" type="button">← Zpět na 1. krok</button>
+        <button id="discardPlanRevision" class="secondary hidden" type="button">Vrátit se bez uložení</button>
     </div>
 
     <div id="outcomeCard" class="card hidden">
@@ -584,6 +589,10 @@
             <p class="mini">Model se učí z tvého vlastního hodnocení. Výběr se nezaměňuje za objektivně ověřené dávkování.</p>
         </div>
         <button id="saveOutcomeButton" class="primary" type="button">Dokončit situaci a odhalit Shadow</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+            <button id="outcomeBackToPlan" class="secondary" type="button">← Zpět na 2. krok</button>
+            <button id="outcomeBackToSituation" class="secondary" type="button">← Zpět na 1. krok</button>
+        </div>
     </div>
 
     <div id="resultCard" class="card hidden">
@@ -613,6 +622,11 @@ const newSessionModeKey =
     "diabetesShadowNewSessionMode";
 
 let activeSessions = [];
+// SHADOW_STEP_NAVIGATION_V1 — edits only before the final Shadow reveal.
+let displayedSession = null;
+let revisionMode = null;
+let revisionActivities = null;
+let revisionOriginalDecisionValue = null;
 
 // Browser-local form defaults. Never used as a new event timestamp.
 let lastLoadedContextDay = null;
@@ -739,6 +753,7 @@ function restoreSameDayContext() {
 
 function handleSituationDayChange() {
     renderActivityHistory();
+    if (revisionMode === "situation") return;
     const day = situationDay();
     if (day === lastLoadedContextDay) return;
 
@@ -879,7 +894,8 @@ function restoreActivityHistory() {
 function activitiesForDecision() {
     const decisionMs = Date.parse(byId("decisionAt").value);
     if (!Number.isFinite(decisionMs)) return [];
-    return activityHistory48.filter(activity => {
+    const records = revisionMode === "situation" ? revisionActivities : activityHistory48;
+    return records.filter(activity => {
         const endMs = Date.parse(activity.ended_at);
         return endMs <= decisionMs && endMs > decisionMs - ACTIVITY_HISTORY_WINDOW_MS;
     });
@@ -899,7 +915,7 @@ function renderActivityHistory() {
     const summedMinutes = recent.reduce((sum, item) => sum + item.duration_minutes, 0);
     updateContextNotice(
         "activityCarryoverInfo",
-        recent.length
+        revisionMode === "situation" ? "Opravuješ aktivity uložené v této situaci (" + recent.length + "). Změny nezasahují do globální historie." : recent.length
             ? "Automaticky zahrnuto za posledních 48 hodin: " + recent.length
               + " aktivit, součet zaznamenaných délek " + summedMinutes
               + " minut. Součet nevyjadřuje změnu citlivosti na inzulín."
@@ -921,6 +937,11 @@ function renderActivityHistory() {
         remove.textContent = "Odebrat";
         remove.setAttribute("aria-label", "Odebrat aktivitu " + activity.activity_type);
         remove.addEventListener("click", () => {
+            if (revisionMode === "situation") {
+                revisionActivities = revisionActivities.filter(item => activityKey(item) !== activityKey(activity));
+                renderActivityHistory();
+                return;
+            }
             activityHistory48 = activityHistory48.filter(
                 item => activityKey(item) !== activityKey(activity)
             );
@@ -971,6 +992,12 @@ function addDraftActivity() {
     try {
         const activity = draftActivity();
         if (!activity) throw new Error("Nejprve vyplň novou aktivitu.");
+        if (revisionMode === "situation") {
+            revisionActivities = distinctActivities([...revisionActivities, activity]);
+            clearDraftActivity();
+            renderActivityHistory();
+            return;
+        }
         activityHistory48 = distinctActivities([...activityHistory48, activity]);
         const saved = persistActivityHistory();
         clearDraftActivity();
@@ -1082,6 +1109,7 @@ function dexcomTrendInfo(rawTrend) {
 }
 
 function resetSections() {
+    finishRevisionView();
     ["situationCard", "planCard", "outcomeCard", "resultCard"].forEach(
         id => byId(id).classList.add("hidden")
     );
@@ -1090,6 +1118,7 @@ function resetSections() {
 
 function showNoSession() {
     resetSections();
+    displayedSession = null;
     byId("dexcomLiveV89Card").classList.remove("hidden");
 
     byId(
@@ -1552,6 +1581,7 @@ async function loadAdaptiveResearchResult(session) {
 
 function renderSession(session) {
     resetSections();
+    displayedSession = session;
 
     showSessionHeader(
         session
@@ -1898,6 +1928,7 @@ async function loadActiveSessions() {
 async function switchSession(
     sessionId
 ) {
+    if (revisionMode) return;
     clearMessage();
 
     sessionStorage.removeItem(
@@ -2153,6 +2184,7 @@ function outcomeValue(
 
 
 async function loadSession() {
+    if (revisionMode) return;
     clearMessage();
 
     let loadError = null;
@@ -2286,7 +2318,7 @@ async function createSession() {
         const glucose = numberOrNull(byId("glucose").value);
         if (glucose === null) throw new Error("Vyplň aktuální glykémii.");
 
-        const decisionAt = toIso(byId("decisionAt").value);
+        const decisionAt = revisionMode === "situation" && byId("decisionAt").value === revisionOriginalDecisionValue ? displayedSession.decision_at : toIso(byId("decisionAt").value);
         if (!decisionAt) throw new Error("Vyplň čas situace.");
 
         const glucose15 = numberOrNull(byId("glucose15").value);
@@ -2341,6 +2373,23 @@ async function createSession() {
             note: byId("situationNote").value.trim() || null
         };
 
+        if (revisionMode === "situation") {
+            const previousId = revisionSessionId();
+            if (!confirm("Uložit opravenou situaci? Původní záznam se zachová jako zrušený, rozepsané výsledky se zahodí a vlastní plán potvrdíš znovu.")) return;
+            const corrected = await requestJson("/decision-sessions/" + encodeURIComponent(previousId) + "/replace", {
+                method: "POST", body: JSON.stringify(payload)
+            });
+            finishRevisionView();
+            localStorage.setItem(storageKey, corrected.id);
+            sessionStorage.removeItem(newSessionModeKey);
+            clearForms();
+            // An error refreshing the list must not invite a second replacement.
+            activeSessions = activeSessions.filter(item => item.id !== previousId);
+            await loadActiveSessions().catch(() => {});
+            renderSession(corrected);
+            showMessage("Opravená situace uložena. Potvrď svůj skutečný plán; Shadow zůstává skrytý.", "success");
+            return;
+        }
         const session = await requestJson("/decision-sessions", {
             method: "POST",
             body: JSON.stringify(payload)
@@ -2422,6 +2471,19 @@ async function savePlan() {
             second_dose_delay_minutes: delay
         };
 
+        if (revisionMode === "plan") {
+            const previousId = revisionSessionId();
+            const changed = Object.keys(payload).some(key => (displayedSession.user_plan[key] ?? null) !== (payload[key] ?? null));
+            const revised = await requestJson("/decision-sessions/" + encodeURIComponent(previousId) + "/user-plan?user_id=" + encodeURIComponent(currentUserId()), {
+                method: "PUT", body: JSON.stringify(payload)
+            });
+            if (changed) byId("outcomeFeedback").value = "";
+            finishRevisionView();
+            await loadActiveSessions().catch(() => {});
+            renderSession(revised);
+            showMessage("Záznam tvého plánu byl opraven. Zadané glykémie zůstaly zachované; při změně plánu znovu zkontroluj hodnocení.", "success");
+            return;
+        }
         await requestJson("/decision-sessions/" + sessionId + "/user-plan", {
             method: "POST",
             body: JSON.stringify(payload)
@@ -2443,7 +2505,7 @@ async function saveOutcome() {
 
     try {
         const sessionId = localStorage.getItem(storageKey);
-        if (!sessionId) throw new Error("Chybí aktivní situace.");
+        if (!sessionId || displayedSession?.id !== sessionId || revisionMode || displayedSession.status !== "WAITING_OUTCOME") throw new Error("Nejprve znovu načti vybranou situaci.");
 
         const baseline = numberOrNull(byId("baseline").value);
         if (baseline === null) throw new Error("Vyplň výchozí glykémii.");
@@ -2509,6 +2571,7 @@ function clearForms() {
 }
 
 async function startAnotherSession() {
+    if (revisionMode) return;
     localStorage.removeItem(
         storageKey
     );
@@ -2558,6 +2621,7 @@ async function finishCurrentView() {
 
 
 async function cancelCurrentSession() {
+    if (revisionMode) return;
     const sessionId = (
         localStorage.getItem(
             storageKey
@@ -2970,6 +3034,164 @@ async function dexcomOutcomeV90Apply() {
 byId("dexcomOutcomeV90Fetch").addEventListener("click", dexcomOutcomeV90Fetch);
 byId("dexcomOutcomeV90Apply").addEventListener("click", dexcomOutcomeV90Apply);
 byId("dexcomOutcomeV90Cancel").addEventListener("click", () => dexcomOutcomeV90Clear("Převzetí zrušeno; formulář se nezměnil."));
+
+// Corrections are explicit edits to an unfinished research record.
+// Opening an editor or returning without saving never writes to the API.
+function revisionBusy() {
+    return ["createSessionButton", "savePlanButton", "saveOutcomeButton"].some(id => byId(id).disabled)
+        || dexcomOutcomeV90Loading || dexcomLiveV89Loading;
+}
+
+function revisionLockNavigation(locked) {
+    for (const id of ["refreshButton", "startAnotherSessionButton", "newSessionButton"]) {
+        byId(id).disabled = locked;
+    }
+    byId("activeSessionsList").querySelectorAll("button").forEach(button => button.disabled = locked);
+}
+
+function finishRevisionView() {
+    if (!revisionMode) return;
+    revisionMode = null;
+    revisionActivities = null;
+    revisionOriginalDecisionValue = null;
+    revisionLockNavigation(false);
+    for (const id of ["revisionSituationNotice", "revisionPlanNotice", "discardSituationRevision", "discardPlanRevision"]) {
+        byId(id).classList.add("hidden");
+    }
+    byId("createSessionButton").textContent = "Uložit aktuální situaci";
+    byId("savePlanButton").textContent = "Uložit můj plán";
+}
+
+function revisionSessionId() {
+    const session = displayedSession;
+    if (!session || session.user_id !== currentUserId() || session.id !== localStorage.getItem(storageKey) ||
+        !["WAITING_USER_PLAN", "WAITING_OUTCOME"].includes(session.status) || session.system_shadow || session.outcome) {
+        throw new Error("Vybraná situace se změnila nebo už není rozpracovaná. Vrať se bez uložení a obnov stav.");
+    }
+    return session.id;
+}
+
+function revisionLocalTime(raw) {
+    if (!raw) return "";
+    const time = new Date(raw);
+    if (!Number.isFinite(time.getTime())) return "";
+    return new Date(time.getTime() - time.getTimezoneOffset() * 60000).toISOString().slice(0, 23);
+}
+
+function revisionValue(id, value) {
+    byId(id).value = value == null ? "" : String(value);
+}
+
+function prefillRevisionSituation(session) {
+    const snapshot = session.input_snapshot || {};
+    const glucose = snapshot.glucose || {};
+    revisionValue("decisionAt", revisionLocalTime(session.decision_at));
+    revisionOriginalDecisionValue = byId("decisionAt").value;
+    revisionValue("glucose", glucose.current);
+    for (const minutes of [15, 30, 45, 60]) {
+        const delta = glucose["delta_" + minutes + "m"];
+        const previous = Number.isFinite(glucose.current) && Number.isFinite(delta)
+            ? Math.round((glucose.current - delta) * 1000000) / 1000000 : null;
+        revisionValue("glucose" + minutes, previous);
+    }
+    revisionValue("trend", glucose.trend);
+    const meal = snapshot.planned_meal;
+    byId("mealPlanned").checked = Boolean(meal);
+    revisionValue("mealCarbs", meal?.carbohydrates_g);
+    revisionValue("mealDescription", meal?.description);
+    resetMealAiItems();
+    if (meal && Array.isArray(meal.items)) {
+        mealAiItems = meal.items.map(item => ({...item}));
+        mealAiConfirmedCarbs = String(meal.carbohydrates_g);
+        mealAiConfirmedDescription = byId("mealDescription").value.trim();
+    }
+    updateMealFields();
+    byId("rapidDoseList").replaceChildren();
+    for (const dose of snapshot.recent_novorapid || []) {
+        if (Number.isFinite(dose.units) && dose.units > 0) {
+            addRapidDoseRow(String(dose.units), revisionLocalTime(dose.administered_at));
+        }
+    }
+    revisionValue("tresibaUnits", snapshot.tresiba?.units);
+    revisionValue("tresibaAt", revisionLocalTime(snapshot.tresiba?.administered_at));
+    autoFilledContext = {tresiba: null, activity: null};
+    updateContextNotice("tresibaCarryoverInfo", "Původní údaj o Tresibě z této situace, nikoli nová dávka.");
+    clearDraftActivity();
+    revisionValue("situationNote", snapshot.note);
+    renderActivityHistory();
+}
+
+function prefillRevisionPlan(plan) {
+    revisionValue("strategy", plan.strategy);
+    revisionValue("totalUnits", plan.total_novorapid_units);
+    revisionValue("prebolus", plan.prebolus_minutes);
+    revisionValue("firstDose", plan.first_dose_units);
+    revisionValue("secondDose", plan.second_dose_units);
+    revisionValue("secondDelay", plan.second_dose_delay_minutes);
+    updatePlanFields();
+}
+
+function openRevision(mode) {
+    if (revisionBusy()) return;
+    try {
+        revisionSessionId();
+        const session = displayedSession;
+        if (mode === "plan" && (session.status !== "WAITING_OUTCOME" || !session.user_plan)) {
+            throw new Error("Tato situace ještě nemá uložený vlastní plán.");
+        }
+        if (revisionMode === "plan" && !confirm("Přejít na první krok bez uložení rozepsané opravy plánu?")) return;
+        dexcomOutcomeV90Clear();
+        dexcomLiveV89ClearPreview();
+        resetSections();
+        clearMessage();
+        if (mode === "situation") {
+            revisionActivities = distinctActivities(session.input_snapshot?.activities || []);
+            revisionMode = mode;
+            prefillRevisionSituation(session);
+            byId("situationCard").classList.remove("hidden");
+            // Live readings must not silently replace historical facts.
+            byId("revisionSituationNotice").classList.remove("hidden");
+            byId("discardSituationRevision").classList.remove("hidden");
+            byId("createSessionButton").textContent = "Uložit opravenou situaci";
+        } else {
+            revisionMode = mode;
+            prefillRevisionPlan(session.user_plan);
+            byId("planCard").classList.remove("hidden");
+            byId("revisionPlanNotice").classList.remove("hidden");
+            byId("discardPlanRevision").classList.remove("hidden");
+            byId("savePlanButton").textContent = "Uložit opravený záznam plánu";
+        }
+        revisionLockNavigation(true);
+        window.scrollTo({top: 0, behavior: "smooth"});
+    } catch (error) {
+        if (revisionMode) {
+            const session = displayedSession;
+            finishRevisionView();
+            if (session) renderSession(session);
+        }
+        showMessage(error.message);
+    }
+}
+
+function discardRevision() {
+    if (!revisionMode || revisionBusy()) return;
+    const original = displayedSession;
+    closeMealAi();
+    finishRevisionView();
+    if (original && original.id === localStorage.getItem(storageKey)) {
+        renderSession(original);
+        showMessage("Oprava zrušena bez uložení. Původní situace i rozepsaný výsledek zůstaly zachované.", "success");
+    } else {
+        clearForms();
+        loadSession();
+    }
+}
+
+byId("planBackToSituation").addEventListener("click", () => openRevision("situation"));
+byId("outcomeBackToSituation").addEventListener("click", () => openRevision("situation"));
+byId("outcomeBackToPlan").addEventListener("click", () => openRevision("plan"));
+byId("discardSituationRevision").addEventListener("click", discardRevision);
+byId("discardPlanRevision").addEventListener("click", discardRevision);
 
 // DEXCOM_LIVE_V89_SHADOW_BRIDGE
 // Pure read-only transport. Never auto-create a session, calculate a dose, or save.
