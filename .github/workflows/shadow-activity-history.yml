@@ -1,0 +1,25 @@
+name: Shadow activity history
+
+on:
+  pull_request:
+    paths:
+      - "app/static/shadow.html"
+      - "tests/test_shadow_activity_48h.mjs"
+      - ".github/workflows/shadow-activity-history.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  activity-history:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run 48-hour activity history regression tests
+        run: node --test tests/test_shadow_activity_48h.mjs
