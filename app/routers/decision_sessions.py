@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import (
@@ -14,6 +15,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.services.shadow_recent_doses import recent_dose_context
 from app.services.shadow_access import (
     shadow_identity, shadow_login, shadow_logout, check_owner_id, check_session_owner,
 )
@@ -340,6 +342,21 @@ def cancel_session(
         status_code=
             status.HTTP_204_NO_CONTENT
     )
+
+
+# SHADOW_RECENT_DOSES_V1: read-only historical records, never dose calculations.
+@router.get("/recent-novorapid/{user_id}")
+def read_recent_novorapid(
+    user_id: uuid.UUID,
+    decision_at: datetime,
+    db: Session = Depends(get_db),
+    owner: uuid.UUID | None = Depends(shadow_identity),
+):
+    check_owner_id(user_id, owner)
+    try:
+        return recent_dose_context(db=db, user_id=user_id, decision_at=decision_at)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get(

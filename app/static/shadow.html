@@ -403,6 +403,16 @@
 
         <h3>NovoRapid podaný před touto situací</h3>
         <p class="muted">Přidej všechny relevantní předchozí dávky přibližně za posledních 6 hodin. Pokud jsou synchronizovaná data opožděná, doplň hlavně dávky od poslední synchronizace. Pokud žádná nebyla, nic nepřidávej.</p>
+        <!-- SHADOW_RECENT_DOSES_V1: read-only suggestions; no active-insulin calculation. -->
+        <div id="recentDoseHistory" class="hidden" style="margin:12px 0; padding:12px; border:1px solid #888; border-radius:10px">
+            <strong>Historie NovoRapidu za 3 hodiny</strong>
+            <p id="recentDoseStatus" class="mini" role="status" aria-live="polite"></p>
+            <div id="recentDoseRecords"></div>
+            <button id="recentDoseImport" class="secondary hidden" type="button">Převzít zkontrolované záznamy</button>
+            <div id="recentDosePlans"></div>
+            <button id="recentDoseReload" class="secondary" type="button">Obnovit historii</button>
+            <p class="mini">Jde o zaznamenané dávky, nikoli výpočet IOB. Tři hodiny jsou jen okno nabídky; starší relevantní dávky doplň ručně. Neúplná historie neznamená nulový IOB. Nic se neaplikuje ani neukládá automaticky.</p>
+        </div>
         <div id="rapidDoseList"></div>
         <button id="addRapidDoseButton" class="secondary" type="button">+ Přidat předchozí NovoRapid</button>
 
@@ -767,6 +777,7 @@ function restoreSameDayContext() {
 function handleSituationDayChange() {
     renderActivityHistory();
     if (revisionMode === "situation") return;
+    if (recentDoseFormOpen()) void refreshRecentDoseHistory();
     const day = situationDay();
     if (day === lastLoadedContextDay) return;
 
@@ -1124,6 +1135,7 @@ function dexcomTrendInfo(rawTrend) {
 }
 
 function resetSections() {
+    clearRecentDosePreview();
     finishRevisionView();
     ["situationCard", "planCard", "outcomeCard", "resultCard"].forEach(
         id => byId(id).classList.add("hidden")
@@ -1171,6 +1183,7 @@ function showNoSession() {
     ).classList.add(
         "hidden"
     );
+    void refreshRecentDoseHistory();
 }
 
 function showSessionHeader(session) {
@@ -1260,14 +1273,28 @@ function collectRapidDoses() {
 
     for (const row of rows) {
         const units = numberOrNull(row.querySelector(".rapidUnits").value);
-        const administeredAt = toIso(row.querySelector(".rapidAt").value);
+        const administeredAt = recentDoseRowTime(row);
 
         if (units === null && administeredAt === null) continue;
         if (units === null || administeredAt === null) {
             throw new Error("U každé předchozí dávky NovoRapidu vyplň dávku i čas.");
         }
 
+        if (row.dataset.historyIso && administeredAt === row.dataset.historyIso &&
+            !recentDoseInWindow(administeredAt, recentDoseMoment()) && !revisionMode) {
+            throw new Error("Převzatý záznam už není v tříhodinovém okně změněného času situace. Pokud je stále relevantní, ověř ho a zadej ručně; jinak ho odeber.");
+        }
         doses.push({ units, administered_at: administeredAt });
+        if (!revisionMode && (row.dataset.historyIso || row.dataset.historyPlanDraft)) {
+            const minute = Math.floor(Date.parse(administeredAt) / 60000);
+            const sameMinute = recentDoseRows().filter(other => {
+                const at = Date.parse(recentDoseRowTime(other));
+                return Number.isFinite(at) && Math.floor(at / 60000) === minute;
+            });
+            if (sameMinute.length > 1) {
+                throw new Error("Více záznamů NovoRapidu ve stejné minutě včetně převzatého údaje. Zkontroluj, zda nejde o stejnou dávku; případná samostatná podání zadej ručně podle skutečnosti.");
+            }
+        }
     }
 
     doses.sort((a, b) => new Date(a.administered_at) - new Date(b.administered_at));
@@ -2863,6 +2890,147 @@ byId("mealAiClose").addEventListener("click", closeMealAi);
 byId("mealCarbs").addEventListener("input", resetMealAiItems);
 byId("mealDescription").addEventListener("input", resetMealAiItems);
 
+// SHADOW_RECENT_DOSES_V1 — separate from Dexcom and correction flow.
+let recentDoseEpoch = 0;
+let recentDoseData = null;
+
+function clearRecentDosePreview() {
+    ++recentDoseEpoch;
+    recentDoseData = null;
+    byId("recentDoseHistory").classList.add("hidden");
+    byId("recentDoseImport").classList.add("hidden");
+    byId("recentDoseRecords").replaceChildren();
+    byId("recentDosePlans").replaceChildren();
+    byId("recentDoseStatus").textContent = "";
+}
+
+function recentDoseFormOpen() {
+    return !revisionMode && !displayedSession && !byId("situationCard").classList.contains("hidden");
+}
+
+function recentDoseMoment() {
+    return toIso(byId("decisionAt").value);
+}
+
+function recentDoseInWindow(iso, decisionAt) {
+    const age = Date.parse(decisionAt) - Date.parse(iso);
+    return Number.isFinite(age) && age >= 0 && age <= 3 * 60 * 60 * 1000;
+}
+
+function recentDoseRowTime(row) {
+    const field = row.querySelector(".rapidAt");
+    // Preserve original UTC instant (including seconds and DST ambiguity) if not edited.
+    if (row.dataset.historyIso && field.value === row.dataset.historyLocal) return row.dataset.historyIso;
+    return toIso(field.value);
+}
+
+function recentDoseRows() {
+    return Array.from(byId("rapidDoseList").querySelectorAll(".rapid-dose"));
+}
+
+function recentDoseAppend(units, iso) {
+    if (!recentDoseFormOpen() || !Number.isFinite(units) || units <= 0) return false;
+    if (iso && !recentDoseInWindow(iso, recentDoseMoment())) return false;
+    if (iso && recentDoseRows().some(row => {
+        const recorded = Date.parse(recentDoseRowTime(row));
+        return Number.isFinite(recorded) && Math.floor(recorded / 60000) === Math.floor(Date.parse(iso) / 60000);
+    })) return false; // same-minute duplicate or ambiguity: review manually
+    if (!iso && recentDoseRows().some(row => !row.querySelector(".rapidAt").value)) {
+        return false; // do not pile up unfinished planned-dose drafts
+    }
+    addRapidDoseRow(String(units), iso ? revisionLocalTime(iso) : "");
+    const row = byId("rapidDoseList").lastElementChild;
+    if (iso) {
+        row.dataset.historyIso = iso;
+        row.dataset.historyLocal = row.querySelector(".rapidAt").value;
+        row.querySelector(".rapid-dose-title").textContent = "Převzatý záznam podání (zkontroluj)";
+    } else {
+        row.dataset.historyPlanDraft = "1";
+        row.querySelector(".rapid-dose-title").textContent = "Podání podle vlastního záznamu – doplň skutečný čas a ověř množství";
+        row.querySelector(".rapidAt").focus();
+    }
+    return true;
+}
+
+function recentDoseLine(parent, text) {
+    const p = document.createElement("p");
+    p.className = "mini";
+    p.textContent = text;
+    parent.appendChild(p);
+    return p;
+}
+
+function recentDoseDisplay(data) {
+    const records = byId("recentDoseRecords");
+    const plans = byId("recentDosePlans");
+    records.replaceChildren(); plans.replaceChildren();
+    const saved = Array.isArray(data.recorded_doses) ? data.recorded_doses : [];
+    const refs = Array.isArray(data.user_plan_references) ? data.user_plan_references : [];
+    const eligible = saved.filter(d => Number.isFinite(d.units) && d.units > 0 && recentDoseInWindow(d.administered_at, data.decision_at));
+    recentDoseLine(records, eligible.length ? "Dříve zaznamenaná podání – ověř správnost a případné duplicity:" : "Žádný zaznamenaný údaj v nabídce. Historie nemusí být úplná.");
+    for (const d of eligible) {
+        const source = d.sources.includes("INSULIN_LOG") ? "evidence podání" : "předchozí formulář";
+        recentDoseLine(records, `${d.units} U · ${new Date(d.administered_at).toLocaleString("cs-CZ")} · ${source}${d.conflict ? " – nejednoznačný záznam, zadej ručně po kontrole" : ""}`);
+    }
+    byId("recentDoseImport").classList.toggle("hidden", !eligible.some(d => !d.conflict));
+    if (refs.length) recentDoseLine(plans, "Vlastní plány z předchozích situací – NEJSOU potvrzením podání. Použij jen pokud byla část skutečně aplikována.");
+    for (const plan of refs) {
+        if (!recentDoseInWindow(plan.decision_at, data.decision_at)) continue;
+        for (const part of plan.parts || []) {
+            if (!Number.isFinite(part.units) || part.units <= 0) continue;
+            const item = document.createElement("div");
+            recentDoseLine(item, `${new Date(plan.decision_at).toLocaleString("cs-CZ")} · plán${plan.strategy === "SPLIT" ? " – část " + part.part : ""}: ${part.units} U`);
+            const button = document.createElement("button");
+            button.type = "button"; button.className = "secondary";
+            button.textContent = "Zadat skutečné podání";
+            button.addEventListener("click", () => {
+                if (recentDoseData !== data || !recentDoseFormOpen() || Date.parse(recentDoseMoment()) !== Date.parse(data.decision_at)) return;
+                if (!confirm("Byla tato část opravdu podána? Uprav množství podle skutečnosti a zadej skutečný čas aplikace. Nejde o pokyn k podání inzulínu.")) return;
+                if (recentDoseAppend(part.units, null)) button.disabled = true;
+                else byId("recentDoseStatus").textContent = "Nejdřív dokonči nebo odeber rozepsaný záznam podání.";
+            });
+            item.appendChild(button); plans.appendChild(item);
+        }
+    }
+}
+
+async function refreshRecentDoseHistory() {
+    clearRecentDosePreview();
+    if (!recentDoseFormOpen()) return;
+    const moment = recentDoseMoment();
+    byId("recentDoseHistory").classList.remove("hidden");
+    if (!moment) {
+        byId("recentDoseStatus").textContent = "Nejdřív zadej čas situace.";
+        return;
+    }
+    const epoch = recentDoseEpoch;
+    byId("recentDoseStatus").textContent = "Načítám dříve zaznamenané údaje…";
+    try {
+        const data = await requestJson("/decision-sessions/recent-novorapid/" + encodeURIComponent(currentUserId()) + "?decision_at=" + encodeURIComponent(moment), {cache: "no-store"});
+        if (epoch !== recentDoseEpoch || !recentDoseFormOpen() || recentDoseMoment() !== moment) return;
+        if (!data || Date.parse(data.decision_at) !== Date.parse(moment) || data.window_hours !== 3) throw new Error("Nesouhlasí čas historie.");
+        recentDoseData = data;
+        recentDoseDisplay(data);
+        byId("recentDoseStatus").textContent = "Načteno z databáze. Žádné dávky nebyly automaticky uloženy.";
+    } catch (error) {
+        if (epoch !== recentDoseEpoch || !recentDoseFormOpen()) return;
+        byId("recentDoseStatus").textContent = "Historii nelze načíst. Ověř přihlášení nebo doplň skutečná podání ručně. Neznamená to nulový IOB.";
+    }
+}
+
+byId("recentDoseReload").addEventListener("click", refreshRecentDoseHistory);
+byId("recentDoseImport").addEventListener("click", () => {
+    const data = recentDoseData;
+    if (!data || !recentDoseFormOpen() || Date.parse(recentDoseMoment()) !== Date.parse(data.decision_at)) return;
+    if (!confirm("Převzít zkontrolované dřívější záznamy podání? Ověř, že skutečně patří k této situaci a nechybí jiné dávky. Nejde o novou dávku.")) return;
+    let added = 0;
+    for (const d of data.recorded_doses) {
+        if (!d.conflict && recentDoseAppend(d.units, d.administered_at)) ++added;
+    }
+    byId("recentDoseStatus").textContent = `Přidáno ${added} záznamů. Shody v jedné minutě a nejednoznačné záznamy nebyly přidány; zkontroluj je ručně. Záznamy ještě nejsou uloženy.`;
+});
+// END SHADOW_RECENT_DOSES_V1
+
 // DEXCOM_OUTCOME_V90: no automatic updates, no insulin logic, no session writes.
 const DEXCOM_OUTCOME_V90_HORIZONS = Array.from({length: 12}, (_, i) => (i + 1) * 15);
 const DEXCOM_OUTCOME_V90_PREVIEW_MS = 10 * 60 * 1000;
@@ -3210,6 +3378,7 @@ byId("discardPlanRevision").addEventListener("click", discardRevision);
 
 // SHADOW_BETA_AUTH_V1 — separate from the Dexcom bridge.
 function showShadowLogin() {
+    clearRecentDosePreview();
     byId("shadowAuthCard").classList.remove("hidden");
     byId("shadowAuthLogout").classList.add("hidden");
 }
