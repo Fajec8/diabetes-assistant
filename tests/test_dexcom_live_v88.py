@@ -170,4 +170,29 @@ def test_project_ui_does_not_auto_dose_or_copy_reading_to_shadow():
     assert 'setInterval' in page
     assert 'Pouze zobrazení' in page
     assert 'postMessage(' not in page
-    assert '/decision-sessions' not in (root/'app/routers/dexcom_live_v88.py').read_text('utf-8')
+    # Comments do not register routes or initiate requests.
+    import ast
+    import re
+
+    router_tree = ast.parse((root/'app/routers/dexcom_live_v88.py').read_text('utf-8-sig'))
+    assert not any(
+        isinstance(node, ast.Constant) and isinstance(node.value, str)
+        and '/decision-sessions' in node.value
+        for node in ast.walk(router_tree)
+    )
+    # The only POST is the authorized, read-only outcome lookup.
+    assert {(r.path, frozenset(r.methods)) for r in route.router.routes} == {
+        ('/meal-ai/live-dexcom', frozenset({'GET'})),
+        ('/meal-ai/api/live-dexcom', frozenset({'GET'})),
+        ('/meal-ai/api/live-dexcom/outcome', frozenset({'POST'})),
+        ('/meal-ai/api/shadow-food/{session_id}', frozenset({'GET'})),
+        ('/meal-ai/api/shadow-adaptive/{session_id}', frozenset({'GET'})),
+    }
+    # The standalone LIVE page may link to Shadow, but its JS must not
+    # transfer readings there or make additional network requests.
+    scripts = '\n'.join(re.findall(r'<script\b[^>]*>(.*?)</script\s*>', page, re.I | re.S))
+    assert scripts
+    assert '/decision-sessions' not in scripts
+    assert len(re.findall(r'\bfetch\s*\(', scripts)) == 1
+    assert re.search(r"\bfetch\s*\(\s*['\"]/meal-ai/api/live-dexcom['\"]\s*,", scripts)
+    assert not re.search(r'\b(?:(?:method|body)\s*:|(?:XMLHttpRequest|sendBeacon|WebSocket|postMessage|localStorage|sessionStorage|indexedDB)\b)', scripts)

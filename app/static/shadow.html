@@ -413,7 +413,7 @@
         <hr class="separator">
 
         <h3>Nedávná fyzická aktivita</h3>
-        <p class="muted">Volitelné. Například posilovna, běh, fotbal nebo delší chůze. Poslední uložená aktivita se předvyplní v další situaci stejného dne.</p>
+        <p class="muted">Volitelné. Například posilovna, běh, fotbal nebo delší chůze. Všechny aktivity z posledních 48 hodin se přidávají automaticky. Novou aktivitu přidej do seznamu, předchozí zůstanou zachované.</p>
         <p id="activityCarryoverInfo" class="mini hidden" aria-live="polite"></p>
         <div class="grid">
             <div>
@@ -438,7 +438,11 @@
                 <input id="activityEnd" type="datetime-local">
             </div>
         </div>
-        <button id="clearActivityButton" class="secondary" type="button">Vymazat aktivitu z formuláře</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+            <button id="addActivityButton" class="secondary" type="button">Přidat aktivitu do historie</button>
+            <button id="clearActivityButton" class="secondary" type="button">Vymazat rozepsanou aktivitu</button>
+        </div>
+        <div id="activityHistoryList" aria-live="polite" style="margin-top:12px;"></div>
 
         <div style="margin-top:14px;">
             <label for="situationNote">Poznámka k situaci</label>
@@ -682,10 +686,6 @@ function showSameDayContextNotices(manuallyEdited = false) {
         "tresibaCarryoverInfo",
         autoFilledContext.tresiba ? message : warning
     );
-    updateContextNotice(
-        "activityCarryoverInfo",
-        autoFilledContext.activity ? message : warning
-    );
 }
 
 function readSameDayContext() {
@@ -726,26 +726,6 @@ function prefillSameDayContext(manuallyEdited = false) {
         }
     }
 
-    if (saved?.activity && contextFieldsAreEmpty("activity")) {
-        const activity = saved.activity;
-        const startTime = new Date(activity.start).getTime();
-        const endTime = new Date(activity.end).getTime();
-        if (
-            typeof activity.type === "string"
-            && activity.type.trim()
-            && ["LOW", "MEDIUM", "HIGH"].includes(activity.intensity)
-            && Number.isFinite(startTime)
-            && Number.isFinite(endTime)
-            && endTime > startTime
-            && eventIsNotAfterDecision(activity.end)
-        ) {
-            byId("activityType").value = activity.type;
-            byId("activityIntensity").value = activity.intensity;
-            byId("activityStart").value = activity.start;
-            byId("activityEnd").value = activity.end;
-            autoFilledContext.activity = contextFields("activity");
-        }
-    }
 
     showSameDayContextNotices(manuallyEdited);
 }
@@ -754,9 +734,11 @@ function restoreSameDayContext() {
     lastLoadedContextDay = situationDay();
     autoFilledContext = { tresiba: null, activity: null };
     prefillSameDayContext();
+    restoreActivityHistory();
 }
 
 function handleSituationDayChange() {
+    renderActivityHistory();
     const day = situationDay();
     if (day === lastLoadedContextDay) return;
 
@@ -776,6 +758,7 @@ function handleSituationDayChange() {
     autoFilledContext = { tresiba: null, activity: null };
     lastLoadedContextDay = day;
     prefillSameDayContext(manuallyEdited);
+    renderActivityHistory();
 }
 
 function saveSameDayContext() {
@@ -812,6 +795,213 @@ function saveSameDayContext() {
         return false;
     }
 }
+
+// SHADOW_ACTIVITY_HISTORY_48H_V1
+// Multiple events, recorded once, reused in later decision snapshots.
+// This is context collection only; it never adjusts insulin quantities.
+const ACTIVITY_HISTORY_WINDOW_MS = 48 * 60 * 60 * 1000;
+let activityHistory48 = [];
+
+function activityHistoryStorageKey() {
+    return "diabetesShadowActivityHistory48V1:" + currentUserId();
+}
+
+function normalizedActivity(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const activity_type = String(raw.activity_type ?? raw.type ?? "").trim();
+    const intensity = String(raw.intensity ?? "").toUpperCase();
+    const startMs = Date.parse(raw.started_at ?? raw.start ?? "");
+    const endMs = Date.parse(raw.ended_at ?? raw.end ?? "");
+    const duration_minutes = Math.round((endMs - startMs) / 60000);
+    if (!activity_type || activity_type.length > 100 ||
+        !["LOW", "MEDIUM", "HIGH"].includes(intensity) ||
+        !Number.isFinite(startMs) || !Number.isFinite(endMs) ||
+        duration_minutes <= 0 || duration_minutes > 7 * 24 * 60) {
+        return null;
+    }
+    return {
+        activity_type, intensity, duration_minutes,
+        started_at: new Date(startMs).toISOString(),
+        ended_at: new Date(endMs).toISOString()
+    };
+}
+
+function activityKey(activity) {
+    return [activity.activity_type, activity.intensity,
+        activity.started_at, activity.ended_at].join("|");
+}
+
+function distinctActivities(records) {
+    const byKey = new Map();
+    for (const raw of records) {
+        const activity = normalizedActivity(raw);
+        if (activity) byKey.set(activityKey(activity), activity);
+    }
+    return Array.from(byKey.values())
+        .sort((a, b) => Date.parse(a.ended_at) - Date.parse(b.ended_at))
+        .slice(-200);
+}
+
+function persistActivityHistory() {
+    try {
+        localStorage.setItem(activityHistoryStorageKey(), JSON.stringify(activityHistory48));
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+function restoreActivityHistory() {
+    let saved = [];
+    let legacy = null;
+    const migratedKey = activityHistoryStorageKey() + ":legacy-migrated";
+    try {
+        const raw = localStorage.getItem(activityHistoryStorageKey());
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(parsed)) saved = parsed;
+        // Migrate once. Otherwise a manually removed old event would reappear.
+        if (localStorage.getItem(migratedKey) !== "1") {
+            const old = localStorage.getItem(sameDayStorageKey());
+            legacy = old ? JSON.parse(old)?.activity : null;
+        }
+    } catch {
+        // Private mode / unavailable storage: keep this page functional.
+    }
+    activityHistory48 = distinctActivities([...saved, legacy]);
+    if (legacy && persistActivityHistory()) {
+        try {
+            localStorage.setItem(migratedKey, "1");
+        } catch { /* harmless: future loads still deduplicate */ }
+    }
+    renderActivityHistory();
+}
+
+function activitiesForDecision() {
+    const decisionMs = Date.parse(byId("decisionAt").value);
+    if (!Number.isFinite(decisionMs)) return [];
+    return activityHistory48.filter(activity => {
+        const endMs = Date.parse(activity.ended_at);
+        return endMs <= decisionMs && endMs > decisionMs - ACTIVITY_HISTORY_WINDOW_MS;
+    });
+}
+
+function activityTimeLabel(value) {
+    return new Date(value).toLocaleString("cs-CZ", {
+        day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit"
+    });
+}
+
+function renderActivityHistory() {
+    const target = byId("activityHistoryList");
+    if (!target) return;
+    target.replaceChildren();
+    const recent = activitiesForDecision();
+    const summedMinutes = recent.reduce((sum, item) => sum + item.duration_minutes, 0);
+    updateContextNotice(
+        "activityCarryoverInfo",
+        recent.length
+            ? "Automaticky zahrnuto za posledních 48 hodin: " + recent.length
+              + " aktivit, součet zaznamenaných délek " + summedMinutes
+              + " minut. Součet nevyjadřuje změnu citlivosti na inzulín."
+            : "V posledních 48 hodinách není uložená žádná aktivita."
+    );
+
+    for (const activity of recent) {
+        const row = document.createElement("div");
+        row.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin:8px 0;padding:8px;border:1px solid #d5dce3;border-radius:8px;";
+        const description = document.createElement("span");
+        const intensity = {LOW:"nízká", MEDIUM:"střední", HIGH:"vysoká"}[activity.intensity];
+        description.textContent = activity.activity_type + " (" + intensity + "), "
+            + activity.duration_minutes + " min · "
+            + activityTimeLabel(activity.started_at) + " – "
+            + activityTimeLabel(activity.ended_at);
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "secondary";
+        remove.textContent = "Odebrat";
+        remove.setAttribute("aria-label", "Odebrat aktivitu " + activity.activity_type);
+        remove.addEventListener("click", () => {
+            activityHistory48 = activityHistory48.filter(
+                item => activityKey(item) !== activityKey(activity)
+            );
+            if (!persistActivityHistory()) {
+                showMessage("Odebrání se nepodařilo trvale uložit do prohlížeče.");
+            }
+            renderActivityHistory();
+        });
+        row.append(description, remove);
+        target.appendChild(row);
+    }
+}
+
+function draftActivity() {
+    const activity_type = byId("activityType").value.trim();
+    const intensity = byId("activityIntensity").value;
+    const started_at = byId("activityStart").value;
+    const ended_at = byId("activityEnd").value;
+    if (!activity_type && !intensity && !started_at && !ended_at) return null;
+    if (!activity_type || !intensity || !started_at || !ended_at) {
+        throw new Error("U aktivity vyplň typ, intenzitu, začátek i konec.");
+    }
+    const activity = normalizedActivity({
+        activity_type, intensity, started_at, ended_at
+    });
+    if (!activity) {
+        throw new Error("Neplatná aktivita: zkontroluj čas, délku a intenzitu.");
+    }
+    const decisionMs = Date.parse(byId("decisionAt").value);
+    const endMs = Date.parse(activity.ended_at);
+    if (!Number.isFinite(decisionMs) ||
+        endMs > decisionMs || endMs <= decisionMs - ACTIVITY_HISTORY_WINDOW_MS) {
+        throw new Error(
+            "Aktivita musí skončit nejpozději při rozhodnutí a nejvýše 48 hodin před ním."
+        );
+    }
+    return activity;
+}
+
+function clearDraftActivity() {
+    for (const id of ["activityType", "activityStart", "activityEnd"]) {
+        byId(id).value = "";
+    }
+    byId("activityIntensity").value = "";
+}
+
+function addDraftActivity() {
+    try {
+        const activity = draftActivity();
+        if (!activity) throw new Error("Nejprve vyplň novou aktivitu.");
+        activityHistory48 = distinctActivities([...activityHistory48, activity]);
+        const saved = persistActivityHistory();
+        clearDraftActivity();
+        renderActivityHistory();
+        showMessage(
+            saved
+                ? "Aktivita přidána. V dalších situacích během 48 hodin se načte automaticky."
+                : "Aktivita je nyní na stránce, ale prohlížeč odmítl její trvalé uložení.",
+            saved ? "success" : undefined
+        );
+    } catch (error) {
+        showMessage(error.message);
+    }
+}
+
+function collectContextActivities() {
+    const pending = draftActivity();
+    return distinctActivities([
+        ...activitiesForDecision(),
+        ...(pending ? [pending] : [])
+    ]);
+}
+
+function rememberSubmittedActivities(activities) {
+    activityHistory48 = distinctActivities([...activityHistory48, ...activities]);
+    const saved = persistActivityHistory();
+    clearDraftActivity();
+    renderActivityHistory();
+    return saved;
+}
+
 
 function localDateTimeValue(date = new Date()) {
     const offset = date.getTimezoneOffset();
@@ -2130,26 +2320,8 @@ async function createSession() {
             tresiba = { units: tresibaUnits, administered_at: tresibaAt };
         }
 
-        const activities = [];
-        const activityType = byId("activityType").value.trim();
-        const intensity = byId("activityIntensity").value;
-        const start = toIso(byId("activityStart").value);
-        const end = toIso(byId("activityEnd").value);
-
-        if (activityType || intensity || start || end) {
-            if (!activityType || !intensity || !start || !end) {
-                throw new Error("U aktivity vyplň typ, intenzitu, začátek i konec.");
-            }
-            const duration = Math.round((new Date(end) - new Date(start)) / 60000);
-            if (duration <= 0) throw new Error("Konec aktivity musí být po začátku.");
-            activities.push({
-                activity_type: activityType,
-                intensity,
-                duration_minutes: duration,
-                started_at: start,
-                ended_at: end
-            });
-        }
+        // Reuse earlier recorded events; add any new unsaved draft.
+        const activities = collectContextActivities();
 
         const payload = {
             user_id: currentUserId(),
@@ -2175,6 +2347,7 @@ async function createSession() {
         });
 
         const contextStored = saveSameDayContext();
+        const historyStored = rememberSubmittedActivities(activities);
 
         localStorage.setItem(
             storageKey,
@@ -2187,9 +2360,9 @@ async function createSession() {
 
         await loadActiveSessions();
         showMessage(
-            contextStored
-                ? "Situace byla uložena. Shadow výsledek je skrytý. Údaje Tresiby a aktivity se pro tento den zapamatovaly v tomto prohlížeči."
-                : "Situace byla uložena. Shadow výsledek je skrytý. Údaje se ale nepodařilo zapamatovat pro další situaci.",
+            contextStored && historyStored
+                ? "Situace byla uložena, Shadow zůstává skrytý. Aktivity se budou přenášet dalších 48 hodin; Tresiba zůstává pro stejný den."
+                : "Situace byla uložena, Shadow zůstává skrytý. Některé údaje se však nepodařilo uchovat v prohlížeči pro příště.",
             "success"
         );
         renderSession(session);
@@ -2464,10 +2637,11 @@ byId("clearTresibaButton").addEventListener("click", () => {
     showSameDayContextNotices();
 });
 
+byId("addActivityButton").addEventListener("click", addDraftActivity);
+
 byId("clearActivityButton").addEventListener("click", () => {
-    clearContextFields("activity");
-    autoFilledContext.activity = null;
-    showSameDayContextNotices();
+    clearDraftActivity();
+    renderActivityHistory();
 });
 
 byId(

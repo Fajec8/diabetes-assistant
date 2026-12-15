@@ -13,6 +13,7 @@ from app.routers import dexcom_live_v88 as router
 from app.routers import meal_ai_v8
 
 TOKEN = 'test-only-secure-token-' + 'Q' * 36
+EXPECTED_HORIZONS = tuple(range(15, 181, 15))
 
 
 def enable_beta(monkeypatch):
@@ -51,19 +52,27 @@ def fake_share(monkeypatch, rows, call_history):
     monkeypatch.setattr(live, '_get_client', lambda: FakeClient())
 
 
-def test_matching_five_horizons_and_window_over_90_minutes(monkeypatch):
+def test_matching_twelve_horizons_and_window_over_90_minutes(monkeypatch):
     now = datetime.now(timezone.utc)
     start = now - timedelta(minutes=188)
-    rows = [FakeReading(start + timedelta(minutes=h), 100+h//5) for h in outcome.HORIZONS]
+    assert outcome.HORIZONS == EXPECTED_HORIZONS
+    rows = [FakeReading(start + timedelta(minutes=h), 100+h//5) for h in EXPECTED_HORIZONS]
     calls = []
     fake_share(monkeypatch, rows, calls)
     monkeypatch.setenv('DEXCOM_SHARE_ENABLED', '1')
     monkeypatch.setenv('DEXCOM_SHARE_USERNAME', 'fake')
     monkeypatch.setenv('DEXCOM_SHARE_PASSWORD', 'fake')
     data = outcome.get_outcome_snapshot(start.isoformat())
-    assert data['matched_count'] == 5
-    assert set(data['fields']) == {'30','60','90','120','180'}
-    assert data['fields']['180']['value_mmol_l'] == round(136/18, 1)
+    assert data['matched_count'] == 12
+    assert set(data['fields']) == {str(h) for h in EXPECTED_HORIZONS}
+    for h in EXPECTED_HORIZONS:
+        field = data['fields'][str(h)]
+        assert field is not None
+        assert field['value_mmol_l'] == round((100+h//5)/18, 1)
+        target = start + timedelta(minutes=h)
+        assert datetime.fromisoformat(field['target_time']) == target
+        assert abs((datetime.fromisoformat(field['system_time']) - target).total_seconds()) < 1
+        assert field['offset_minutes'] == 0
     assert calls[0][0] >= 210 and calls[0][1] > 20
     assert 'rows' not in data and 'password' not in repr(data).lower()
 
@@ -80,7 +89,9 @@ def test_future_horizons_not_fabricated(monkeypatch):
     data = outcome.get_outcome_snapshot(start.isoformat())
     assert data['fields']['30'] is not None
     assert data['fields']['60'] is not None
-    assert all(data['fields'][str(h)] is None for h in (90,120,180))
+    assert data['matched_count'] == 2
+    assert set(data['fields']) == {str(h) for h in EXPECTED_HORIZONS}
+    assert all(data['fields'][str(h)] is None for h in EXPECTED_HORIZONS if h not in (30,60))
 
 
 def test_nearest_within_six_minutes_not_from_wrong_horizon():
@@ -110,7 +121,7 @@ def test_anonymous_outcome_endpoint_denied(monkeypatch):
     assert r.status_code == 401
 
 
-def test_authenticated_lookup_only_returns_five_fields(monkeypatch):
+def test_authenticated_lookup_only_returns_twelve_fields(monkeypatch):
     enable_beta(monkeypatch)
     called = []
     def fake(when):
@@ -123,7 +134,9 @@ def test_authenticated_lookup_only_returns_five_fields(monkeypatch):
         resp = c.post('/meal-ai/api/live-dexcom/outcome', json={'decision_at': moment}, headers=cookie())
     assert resp.status_code == 200
     assert called == [moment]
-    assert len(resp.json()['fields']) == 5
+    assert len(resp.json()['fields']) == 12
+    assert set(resp.json()['fields']) == {str(h) for h in EXPECTED_HORIZONS}
+    assert all(value is None for value in resp.json()['fields'].values())
     assert resp.headers.get('cache-control') == 'no-store'
 
 
