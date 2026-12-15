@@ -14,6 +14,9 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.services.shadow_access import (
+    shadow_identity, shadow_login, shadow_logout, check_owner_id, check_session_owner,
+)
 
 from app.schemas.decision import (
     ActionPlanCreate,
@@ -97,6 +100,11 @@ def shadow_ui():
     )
 
 
+# SHADOW_BETA_AUTH_V1: login uses the existing beta secret; cookie is scoped to Shadow.
+router.add_api_route("/auth/session", shadow_login, methods=["POST"], include_in_schema=False)
+router.add_api_route("/auth/logout", shadow_logout, methods=["POST"], include_in_schema=False)
+
+
 @router.post(
     "",
     response_model=
@@ -109,7 +117,9 @@ def create_session(
     db: Session = Depends(
         get_db
     ),
+    owner: uuid.UUID | None = Depends(shadow_identity),
 ):
+    check_owner_id(payload.user_id, owner)
     try:
         session = (
             create_decision_session(
@@ -155,7 +165,9 @@ def create_user_plan(
     db: Session = Depends(
         get_db
     ),
+    owner: uuid.UUID | None = Depends(shadow_identity),
 ):
+    check_session_owner(db, session_id, owner)
     try:
         return (
             create_user_action_plan(
@@ -193,7 +205,10 @@ def correct_user_plan(
     user_id: uuid.UUID,
     payload: ActionPlanCreate,
     db: Session = Depends(get_db),
+    owner: uuid.UUID | None = Depends(shadow_identity),
 ):
+    check_owner_id(user_id, owner)
+    check_session_owner(db, session_id, owner)
     try:
         revise_user_action_plan(db, session_id, user_id, payload)
         return get_decision_session(db=db, session_id=session_id)
@@ -213,7 +228,10 @@ def replace_session(
     session_id: uuid.UUID,
     payload: DecisionSessionCreate,
     db: Session = Depends(get_db),
+    owner: uuid.UUID | None = Depends(shadow_identity),
 ):
+    check_owner_id(payload.user_id, owner)
+    check_session_owner(db, session_id, owner)
     try:
         replacement = create_decision_session(db=db, payload=payload, replaces_session_id=session_id)
         return get_decision_session(db=db, session_id=replacement.id)
@@ -244,7 +262,9 @@ def create_outcome(
     db: Session = Depends(
         get_db
     ),
+    owner: uuid.UUID | None = Depends(shadow_identity),
 ):
+    check_session_owner(db, session_id, owner)
     try:
         create_decision_outcome(
             db=db,
@@ -289,7 +309,9 @@ def cancel_session(
     db: Session = Depends(
         get_db
     ),
+    owner: uuid.UUID | None = Depends(shadow_identity),
 ):
+    check_session_owner(db, session_id, owner)
     try:
         cancel_decision_session(
             db=db,
@@ -332,7 +354,9 @@ def read_active_sessions(
     db: Session = Depends(
         get_db
     ),
+    owner: uuid.UUID | None = Depends(shadow_identity),
 ):
+    check_owner_id(user_id, owner)
     session_ids = (
         get_active_decision_session_ids(
             db=db,
@@ -361,7 +385,9 @@ def read_active_session(
     db: Session = Depends(
         get_db
     ),
+    owner: uuid.UUID | None = Depends(shadow_identity),
 ):
+    check_owner_id(user_id, owner)
     session_id = (
         get_active_decision_session_id(
             db=db,
@@ -388,7 +414,9 @@ def read_session(
     db: Session = Depends(
         get_db
     ),
+    owner: uuid.UUID | None = Depends(shadow_identity),
 ):
+    check_session_owner(db, session_id, owner)
     try:
         return get_decision_session(
             db=db,

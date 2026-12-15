@@ -218,6 +218,19 @@
     </div>
 
     <div id="message" class="hidden"></div>
+    <!-- SHADOW_BETA_AUTH_V1: the token is not stored in browser storage. -->
+    <div id="shadowAuthCard" class="card hidden">
+        <h2>Soukromý Shadow</h2>
+        <p>Pro přístup použij stejný beta kód jako v Meal AI.</p>
+        <form id="shadowAuthForm" autocomplete="off">
+            <label for="shadowAuthToken">Beta přístupový kód</label>
+            <input id="shadowAuthToken" type="password" autocomplete="off" required>
+            <label><input id="shadowAuthRemember" type="checkbox" checked> Zapamatovat na tomto zařízení</label>
+            <button type="submit" id="shadowAuthLogin" class="primary">Přihlásit se</button>
+        </form>
+        <p id="shadowAuthMessage" role="status" aria-live="polite"></p>
+    </div>
+    <button id="shadowAuthLogout" class="secondary hidden" type="button">Odhlásit Shadow</button>
 
         <div class="card">
         <h2>Aktuální situace</h2>
@@ -1082,6 +1095,7 @@ async function requestJson(url, options = {}) {
     try { data = await response.json(); } catch { data = null; }
 
     if (!response.ok) {
+        if (response.status === 401 && url.startsWith("/decision-sessions")) showShadowLogin();
         let detail = data?.detail ?? ("HTTP " + response.status);
         if (Array.isArray(detail)) {
             detail = detail.map(item => item.msg).join(", ");
@@ -1089,6 +1103,7 @@ async function requestJson(url, options = {}) {
         throw new Error(detail);
     }
 
+    if (url.startsWith("/decision-sessions")) showShadowAuthenticated();
     return data;
 }
 
@@ -3192,6 +3207,49 @@ byId("outcomeBackToSituation").addEventListener("click", () => openRevision("sit
 byId("outcomeBackToPlan").addEventListener("click", () => openRevision("plan"));
 byId("discardSituationRevision").addEventListener("click", discardRevision);
 byId("discardPlanRevision").addEventListener("click", discardRevision);
+
+// SHADOW_BETA_AUTH_V1 — separate from the Dexcom bridge.
+function showShadowLogin() {
+    byId("shadowAuthCard").classList.remove("hidden");
+    byId("shadowAuthLogout").classList.add("hidden");
+}
+function showShadowAuthenticated() {
+    byId("shadowAuthCard").classList.add("hidden");
+    if (isCloud()) byId("shadowAuthLogout").classList.remove("hidden");
+}
+byId("shadowAuthForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const field = byId("shadowAuthToken");
+    const token = field.value;
+    if (!token) return;
+    field.value = "";
+    const button = byId("shadowAuthLogin");
+    const message = byId("shadowAuthMessage");
+    button.disabled = true;
+    try {
+        const response = await fetch("/decision-sessions/auth/session?remember=" + byId("shadowAuthRemember").checked, {
+            method: "POST", credentials: "same-origin", cache: "no-store",
+            headers: {Authorization: "Bearer " + token}
+        });
+        const result = await response.json();
+        if (!response.ok || result.authenticated !== true) throw new Error(typeof result.detail === "string" ? result.detail : "Přihlášení se nezdařilo.");
+        showShadowAuthenticated();
+        // Never replay a failed write automatically. If this is the initial load,
+        // restore the session list; otherwise leave the open edit untouched.
+        if (!displayedSession && !revisionMode) await loadSession();
+        showMessage("Přihlášení proběhlo. Pokud předtím selhalo uložení, zkontroluj údaje a potvrď je znovu.", "success");
+    } catch (error) {
+        message.textContent = error.message || "Přihlášení se nezdařilo.";
+    } finally { button.disabled = false; }
+});
+byId("shadowAuthLogout").addEventListener("click", async () => {
+    if (!confirm("Odhlásit Shadow? Rozepsané neuložené údaje se ztratí.")) return;
+    try {
+        const response = await fetch("/decision-sessions/auth/logout", {method: "POST", credentials: "same-origin", cache: "no-store"});
+        if (!response.ok) throw new Error("Odhlášení se nezdařilo.");
+        window.location.reload();
+    } catch (error) { showMessage(error.message); }
+});
 
 // DEXCOM_LIVE_V89_SHADOW_BRIDGE
 // Pure read-only transport. Never auto-create a session, calculate a dose, or save.
